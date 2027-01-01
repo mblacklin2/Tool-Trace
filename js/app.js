@@ -1052,7 +1052,7 @@ function renderResult(err) {
   const marks = (r.layout && r.layout.marks) || [];
   const rows = [['Footprint on the board', `${fmt(d.width, 1)} × ${fmt(d.height, 1)} mm`],
     S.d.mount === 'skadis'
-      ? ['SKÅDIS slots used', `${marks.filter(m => m.type === 'skadis').length} ${S.d.skadisStyle === 'hooks' ? 'hooks' : 'clips'}` + (marks.some(m => m.type === 'skadisStub') ? ` + ${marks.filter(m => m.type === 'skadisStub').length} pegs` : '')]
+      ? ['SKÅDIS slots used', (() => { const n = marks.filter(m => m.type === 'skadis').length, p = marks.filter(m => m.type === 'skadisStub').length, pl = (k, w) => k + ' ' + w + (k === 1 ? '' : 's'); return pl(n, S.d.skadisStyle === 'hooks' ? 'hook' : 'clip') + (p ? ' + ' + pl(p, 'peg') : ''); })()]
       : ['Grid cells', `${fmt(d.gridW, d.gridW % 1 ? 2 : 0)} × ${fmt(d.gridH, d.gridH % 1 ? 2 : 0)}`],
     ['Sticks out from the board', fmt(d.depth, 1) + ' mm']];
   if (S.d.mount === 'snap') rows.push(['Snaps', String(marks.filter(m => m.type === 'snap').length)]);
