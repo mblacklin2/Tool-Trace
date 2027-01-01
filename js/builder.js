@@ -21,10 +21,27 @@ const MOUNTS = {
   multipoint:   { name: 'Multipoint slot', profile: 'multipoint', kind: 'slot' },
   multiconnect: { name: 'Multiconnect slot', profile: 'multiconnect', kind: 'slot' },
   rail:         { name: 'Multipoint Rail channel', profile: 'multipoint', kind: 'rail' },
-  bolt:         { name: 'Big-thread bolt holes', kind: 'bolt' },
-  pegboard:     { name: 'Pegboard hooks', kind: 'peg' },
+  snap:         { name: 'Multiboard octagon snaps', kind: 'snap', parts: 'Octagon snaps' },
+  skadis:       { name: 'IKEA SKÅDIS', kind: 'skadis', parts: 'SKÅDIS clips and hooks' },
   gridfinity:   { name: 'Gridfinity bin', kind: 'gridfinity' },
 };
+// mounts that stick out of the back of the plate: the holder must print standing upright
+const BACK_MOUNTS = { snap: true, skadis: true };
+// Octagon snap for the Multiboard Multihole (large hole), measured from a working push-fit snap.
+// t = distance from the board face into the hole; r = half the width across flats.
+const SNAP = {
+  r0: 11.56, r: 10.57, t1: 1.97, len: 6.2,
+  ridge: [[4.15, 0], [5.35, 0.61], [5.6, 0.61], [6.2, 0]],   // latch ridge on the top face (t, rise)
+  arm: { z: 3.58, inner: 8.97, slit: 9.78, groove: [2.8, 3.8] }, // spring arms on the left and right faces
+  bump: { z: 1.5, prof: [[3.96, 0], [5.2, 0.48], [5.57, 0.48], [6.2, 0]] },
+  hex: { x: 5.0, zs: 4.04, apex: 6.93, floor: -5.0, t0: 0.3, tFull: 2.0, s0: 0.62 },
+};
+// IKEA SKÅDIS: vertical 5 x 15 mm slots on a 40 mm grid, with a second grid shifted 20 mm across and down;
+// board about 5 mm thick (community measurements; IKEA publishes no drawing)
+const SKADIS = { pitch: 40, half: 20, slotW: 5, slotH: 15, board: 5.0, clear: 0.3, tabHalf: 2.3 };
+let PITCH = GRID;                 // grid the plate snaps to (25 Multiboard, 20 SKÅDIS)
+const gridOf = mount => MOUNTS[mount] && MOUNTS[mount].kind === 'skadis' ? SKADIS.half : GRID;
+const minPlate = mount => { const k = MOUNTS[mount].kind; return k === 'snap' ? 25 : k === 'skadis' ? 20 : 0; };
 // Gridfinity (Zack Freedman's open standard, dimensions per gridfinity-rebuilt-openscad / printables spec)
 const GF = {
   cell: 42, gap: 0.5, unit: 7, base: 4.75, r: 3.75,
@@ -33,11 +50,8 @@ const GF = {
   magnet: { d: 6.5, h: 2.4, off: 13 },
 };
 const TILE_T = 6.4;          // Multiboard tile thickness (mm)
-const PEG_DIAG = 5.2;        // diamond peg diagonal (fits the 6.0 mm small-hole minor diameter)
-const BOLT_HOLE = 23.0;      // clearance hole for Big Thread (tile thread outer dia 22.6)
-const BOLT_PLATE = 3.0;      // plate thickness at bolt holes (9 mm Big Thread bolts)
 
-function snap(v, on) { return on ? Math.max(GRID, Math.ceil((v - 1e-6) / GRID) * GRID) : Math.max(v, 0); }
+function snap(v, on) { return on ? Math.max(PITCH, Math.ceil((v - 1e-6) / PITCH) * PITCH) : Math.max(v, 0); }
 
 function dovetailRing(p, e, xc) {
   // XY-plane ring (u = x, v = y) for a slot cut into the back face (y = 0), deepest at y = -(D+e)
@@ -55,6 +69,7 @@ function railRing(p, e, zc) {
   return [[y(0), zc - R1], [y(s1), zc - R1], [y(s2), zc - R2], [1.0, zc - R2],
           [1.0, zc + R2], [y(s2), zc + R2], [y(s1), zc + R1], [y(0), zc + R1]];
 }
+
 function diamondRing(xc, zc, diag) { const h = diag / 2; return [[xc, zc - h], [xc + h, zc], [xc, zc + h], [xc - h, zc]]; }
 
 function slotCenters(W) {
@@ -64,20 +79,131 @@ function slotCenters(W) {
   for (let k = 0; k < n; k++) xs.push(off + GRID / 2 + GRID * k);
   return xs;
 }
-function boltCenters(W) {
-  // keep >= 3.5 mm of plate beside each hole: use inner cells when the plate is 3+ cells wide
-  const xs = slotCenters(W);
-  if (xs.length >= 3) return [xs[1], xs[xs.length - 2]].filter((v, i, a) => a.indexOf(v) === i);
-  return xs; // 1 or 2 cells: use them as-is
-}
 function pairCenters(W) { const xs = slotCenters(W); return xs.length > 1 ? [xs[0], xs[xs.length - 1]] : xs; }
+// SKÅDIS slot columns under the plate: 40 mm apart, centred
+function skadisCenters(W) {
+  const n = Math.max(1, Math.floor((W - 2 * 8 + 1e-6) / SKADIS.pitch) + 1);
+  const xs = [];
+  for (let k = 0; k < n; k++) xs.push(W / 2 + (k - (n - 1) / 2) * SKADIS.pitch);
+  return xs;
+}
+
+// ---- generic loft of convex (u, v) rings with the same vertex count, along w; map(u, v, w) -> world
+function loft(rings, ws, map) {
+  const out = [], n = rings[0].length;
+  for (let k = 0; k + 1 < rings.length; k++) {
+    const A = rings[k], Bq = rings[k + 1];
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n;
+      const q = KK.poly([map(A[i][0], A[i][1], ws[k]), map(A[j][0], A[j][1], ws[k]), map(Bq[j][0], Bq[j][1], ws[k + 1]), map(Bq[i][0], Bq[i][1], ws[k + 1])]);
+      if (q) out.push(q);
+    }
+  }
+  const last = rings.length - 1;
+  const bot = KK.poly(rings[0].slice().reverse().map(p => map(p[0], p[1], ws[0])));
+  const top = KK.poly(rings[last].map(p => map(p[0], p[1], ws[last])));
+  if (bot) out.push(bot); if (top) out.push(top);
+  return KK.orientOutward(out);
+}
+const interp = (prof, t) => { for (let i = 0; i + 1 < prof.length; i++) { const [a, va] = prof[i], [b, vb] = prof[i + 1]; if (t <= b + 1e-9) return va + (vb - va) * Math.max(0, (t - a) / (b - a)); } return prof[prof.length - 1][1]; };
+// intersection A ∩ B = A − (A − B)
+const intersect = (A, Bm) => KK.subtract(A, KK.subtract(A, Bm));
+
+// One octagon snap at the origin: axis along +y (into the board), cross-section in (x, z).
+// Built for printing upright (axis horizontal): the bottom face is a 45° V instead of a flat overhang,
+// and the hexagonal core has a flat floor and a pointed roof.
+let snapCache = new Map();
+function snapSolid(e) {
+  const key = e.toFixed(3);
+  if (snapCache.has(key)) return snapCache.get(key);
+  const T8 = Math.tan(Math.PI / 8);
+  const oct = (r, rt) => { const s = r * T8, a = r + s - rt; return [[-s, -r], [s, -r], [r, -s], [r, s], [a, rt], [-a, rt], [-r, s], [-r, -s]]; };
+  const M = KK.AX.y;
+  const r0 = SNAP.r0 - e, r = SNAP.r - e;
+  const ts = [-0.6, 0, SNAP.t1], rs = [[r0, r0], [r0, r0], [r, r]];
+  for (const [t, rise] of SNAP.ridge) { ts.push(t); rs.push([r, r + rise]); }
+  let body = loft(rs.map(([a, b]) => oct(a, b)), ts, M);
+  // 45° V under the bottom face
+  const s = r * T8;
+  const V = KK.prism([{ outer: [[-(s + 4), -r - 4], [s + 4, -r - 4], [0, -r + s]], holes: [] }], -1, SNAP.len + 1, M);
+  // hexagonal core: flat floor, pointed roof, narrower near the board face
+  const H = SNAP.hex;
+  // hexagon (scaled by k) with a pointed roof; the lower slanted edges are clipped at a flat floor
+  const hexRing = k => {
+    const x = H.x * k, zs = H.zs * k, ap = H.apex * k, fl = Math.max(H.floor * k, -ap + 0.5);
+    const xfl = x * (ap + fl) / (ap - zs);    // |x| where the lower 30° edge meets the floor
+    return [[-xfl, fl], [xfl, fl], [x, -zs], [x, zs], [0, ap], [-x, zs], [-x, -zs]];
+  };
+  const core = loft([hexRing(H.s0), hexRing(1), hexRing(1)], [H.t0, H.tFull, SNAP.len + 1], M);
+  // spring arms: a groove behind each arm and a slit inside it
+  const A = SNAP.arm, cuts = [V, core];
+  for (const sg of [1, -1]) {
+    const bx = (a, b) => sg > 0 ? [a, b] : [-b, -a];
+    const [g0, g1] = bx(A.inner, r + 3), [s0, s1] = bx(A.inner, A.slit);
+    cuts.push(KK.box(g0, A.groove[0], -A.z, g1, A.groove[1], A.z));
+    cuts.push(KK.box(s0, A.groove[1], -A.z, s1, SNAP.len + 1, A.z));
+  }
+  body = KK.subtract(body, KK.unionAll(cuts));
+  // latch bumps on the arms
+  const bumps = [];
+  for (const sg of [1, -1]) {
+    const bt = SNAP.bump.prof.map(p => p[0]);
+    const rings = bt.map(t => { const x1 = r + Math.max(0.02, interp(SNAP.bump.prof, t) - 0); const x0 = r - 0.3; return sg > 0 ? [[x0, -SNAP.bump.z], [x1, -SNAP.bump.z], [x1, SNAP.bump.z], [x0, SNAP.bump.z]] : [[-x1, -SNAP.bump.z], [-x0, -SNAP.bump.z], [-x0, SNAP.bump.z], [-x1, SNAP.bump.z]]; });
+    bumps.push(loft(rings, bt, M));
+  }
+  body = KK.union(body, KK.unionAll(bumps));
+  snapCache.set(key, body);
+  return body;
+}
+// Snap positions: Multiholes are at the 25 mm cell centres; the top row is 12.5 mm below the top edge.
+function snapCenters(W, Hb, count) {
+  const cols = slotCenters(W);
+  const rows = [];
+  for (let z = Hb - GRID / 2; z - SNAP.r0 >= -1e-6; z -= GRID) rows.push(z);
+  if (!rows.length) return [];
+  const pts = [];
+  if (count === 'all') { for (const z of rows) for (const x of cols) pts.push([x, z]); return pts; }
+  if (count === 'row') { for (const x of cols) pts.push([x, rows[0]]); return pts; }
+  // automatic: the outer holes of the top row, plus the outer holes of the bottom row on tall plates
+  const outer = cols.length > 1 ? [cols[0], cols[cols.length - 1]] : [cols[0]];
+  for (const x of outer) pts.push([x, rows[0]]);
+  if (rows.length >= 3) for (const x of outer) pts.push([x, rows[rows.length - 1]]);
+  return pts;
+}
+// SKÅDIS parts, all with a 45° underside so they print upright without supports (except the classic hook lip)
+function skadisClip(xc, zs, e) {
+  // two barbed fingers that squeeze together through the slot and spring out behind the board
+  const S = SKADIS, L = S.board + S.clear + 2.5, yb = S.board + S.clear;
+  const prof = [[-0.6, zs - 5], [0, zs - 5], [L, zs - 5 + L], [L, zs + 5], [-0.6, zs + 5]];
+  const w = S.tabHalf - e;
+  const sideProfile = KK.prism([{ outer: prof, holes: [] }], xc - w - 1, xc + w + 1, KK.AX.x);
+  const parts = [];
+  for (const sg of [1, -1]) {
+    const x0 = sg > 0 ? xc + 0.8 : xc - w, x1 = sg > 0 ? xc + w : xc - 0.8;
+    parts.push(KK.prism([{ outer: prof, holes: [] }], x0, x1, KK.AX.x));
+    const xo = xc + sg * w, xb = xc + sg * (w + 0.6), xi = xc + sg * (w - 0.3);
+    const ring = sg > 0 ? [[xi, yb], [xb, yb], [xo, L], [xi, L]] : [[xb, yb], [xi, yb], [xi, L], [xo, L]];
+    parts.push(intersect(KK.prism([{ outer: ring, holes: [] }], zs - 5, zs + 5, KK.AX.z), sideProfile));
+  }
+  return KK.unionAll(parts);
+}
+function skadisStub(xc, zs, e) {
+  const w = SKADIS.tabHalf - e, L = SKADIS.board - 0.5;
+  const prof = [[-0.6, zs - 5], [0, zs - 5], [L, zs - 5 + L], [L, zs + 5], [-0.6, zs + 5]];
+  return KK.prism([{ outer: prof, holes: [] }], xc - w, xc + w, KK.AX.x);
+}
+function skadisHook(xc, zh, e) {
+  // classic hook: tab through the slot, lip down behind the board (the lip needs slicer supports when printed upright)
+  const S = SKADIS, w = S.tabHalf - e, yb = S.board + S.clear, yl = yb + 2.5;
+  const prof = [[-0.6, zh], [yb, zh], [yb, zh - 8], [yl - 0.8, zh - 8], [yl, zh - 7.2], [yl, zh + 5], [-0.6, zh + 5]];
+  return KK.prism([{ outer: prof, holes: [] }], xc - w, xc + w, KK.AX.x);
+}
 
 function backThickness(mount) {
   const m = MOUNTS[mount];
   if (m.kind === 'slot' || m.kind === 'rail') return PROFILES[m.profile].back;
-  if (m.kind === 'bolt') return BOLT_PLATE;
   if (m.kind === 'gridfinity') return 0;
-  return 4.0; // pegboard
+  return 4.0; // snaps and SKÅDIS
 }
 
 // ---- mount features on a back plate spanning x in [0,W], z in [0,Hb], y in [-tb,0]
@@ -98,37 +224,33 @@ function mountFeatures(o) {
     const zc = Hb - GRID / 2;
     cuts.push(KK.prism([{ outer: railRing(p, fit, zc), holes: [] }], -1, W + 1, KK.AX.x));
     marks.push({ type: 'rail', z: zc, h: 2 * (p.R1 + fit) });
-  } else if (m.kind === 'bolt') {
-    const r = (o.boltHole || BOLT_HOLE) / 2;
-    const zc = Hb - (r + 3.5);   // >= 3.5 mm of plate above the hole
-    for (const xc of boltCenters(W)) {
-      const ring = printUpright ? KK.teardropRing(xc, zc, r) : KK.circleRing(xc, zc, r);
-      cuts.push(KK.prism([{ outer: ring, holes: [] }], -o.tb - 1, 1, KK.AX.y));
-      marks.push({ type: 'bolt', x: xc, z: zc, r });
+  } else if (m.kind === 'snap') {
+    const one = snapSolid(fit);
+    for (const [xc, zc] of snapCenters(W, Hb, o.snapCount || 'auto')) {
+      adds.push(KK.transformMesh(one, q => [q[0] + xc, q[1], q[2] + zc]));
+      marks.push({ type: 'snap', x: xc, z: zc, r: SNAP.r });
     }
-  } else if (m.kind === 'peg') {
-    const zc = Hb - GRID / 2;
-    const h = PEG_DIAG / 2;
-    const reach = TILE_T + 0.6;     // shaft passes through the tile
-    const prongT = 3.4, prongUp = 6.0, prongHalf = 1.6;
-    for (const xc of pairCenters(W)) {
-      adds.push(KK.prism([{ outer: diamondRing(xc, zc, PEG_DIAG), holes: [] }], -1, reach + prongT, KK.AX.y));
-      adds.push(KK.box(xc - prongHalf, reach, zc - 1.0, xc + prongHalf, reach + prongT, zc + prongUp));
-      marks.push({ type: 'hook', x: xc, z: zc });
-      const zs = zc - GRID;
-      if (zs - h >= 0.8) {
-        adds.push(KK.prism([{ outer: diamondRing(xc, zs, PEG_DIAG), holes: [] }], -1, 5.0, KK.AX.y));
-        marks.push({ type: 'stub', x: xc, z: zs });
-      }
+  } else if (m.kind === 'skadis') {
+    const style = o.skadisStyle === 'hooks' ? 'hooks' : 'clips';
+    const all = skadisCenters(W), xs = all.length > 2 ? [all[0], all[all.length - 1]] : all; // the outer two columns
+    // slot centre of the top row: clips sit in the middle of the slot; a hook's tab rests on the slot bottom
+    const zh = Hb - 8, zs = style === 'hooks' ? zh + 6 : Hb - 10;
+    for (const xc of xs) {
+      adds.push(style === 'hooks' ? skadisHook(xc, zh, fit) : skadisClip(xc, zs, fit));
+      marks.push({ type: 'skadis', x: xc, z: zs, style });
+      const z2 = zs - SKADIS.pitch;
+      if (z2 - 5 >= 0.5) { adds.push(skadisStub(xc, z2, fit)); marks.push({ type: 'skadisStub', x: xc, z: z2 }); }
     }
   }
   return { adds, cuts, marks };
 }
 
-function mountWarnings(mount, W, warnings) {
+function mountWarnings(mount, W, warnings, o) {
+  o = o || {};
   const kind = MOUNTS[mount].kind;
-  if (kind === 'bolt' && boltCenters(W).length < 2) warnings.push('Only one bolt fits on a 1-cell-wide holder, so it can rotate around the bolt. Widen the holder to 2+ cells (turn on grid snapping or increase the wall).');
-  if ((kind === 'peg') && pairCenters(W).length < 2) warnings.push('Only one pegboard hook fits on a 1-cell-wide holder. It will work for light tools, but 2+ cells is steadier.');
+  if (kind === 'snap' && slotCenters(W).length < 2) warnings.push('Only one snap fits on a 1-cell-wide holder, so it can turn in the hole under an off-centre load. 2+ cells hold steadier.');
+  if (kind === 'skadis' && o.skadisStyle === 'hooks') warnings.push('Classic SKÅDIS hooks have a lip that starts in mid-air when the holder prints upright. Turn on supports (build plate only) in your slicer, or use push-in clips.');
+  if (kind === 'skadis' && skadisCenters(W).length < 2) warnings.push('Only one SKÅDIS slot fits under this holder (slots are 40 mm apart), so it can tip sideways. A holder 48 mm or wider gets two.');
   if (kind === 'slot' && slotCenters(W).length < 2) warnings.push('Only one slot fits on a 1-cell-wide holder. It works, but 2+ cells resist twisting better.');
 }
 function regionsBBox(regions) {
@@ -189,7 +311,8 @@ function build(P) {
   const tb = backThickness(P.mount);
   const wall = Math.max(1.2, P.wall);
   const floor = Math.max(0.8, P.floor);
-  if (MOUNTS[P.mount].kind === 'peg' && !pegAllowed(P)) throw new Error('Pegboard hooks are not available for this holder style.');
+  PITCH = gridOf(P.mount);
+  if (BACK_MOUNTS[MOUNTS[P.mount].kind] && !backMountAllowed(P)) throw new Error(MOUNTS[P.mount].parts + ' are not available for the shadow plate: it prints on its back, so they would point into the print bed.');
   const label = P.label && P.label.regions && P.label.regions.length ? P.label : null;
 
   if (MOUNTS[P.mount].kind === 'gridfinity') return buildGridfinity(P, wall, floor, label, warnings);
@@ -198,7 +321,8 @@ function build(P) {
   return buildVertical(P, tb, wall, floor, fit, label, warnings);
 }
 // pegboard hooks need the part printed upright (back plate standing on its bottom edge)
-function pegAllowed(P) { return P.mode === 'horizontal' || (P.mode === 'flat' && (P.flatStyle || 'hooks') !== 'clips'); }
+// snaps and SKÅDIS parts stick out of the back, so the holder has to print standing upright
+function backMountAllowed(P) { return P.mode !== 'flat' || (P.flatStyle || 'hooks') !== 'clips'; }
 
 /* ----------------------------- Gridfinity bin ----------------------------- */
 // closed solid through rounded-rectangle rings (same vertex count, convex caps)
@@ -352,7 +476,6 @@ function buildFlat(P, tb, wall, floor, fit, label, warnings) {
   const d0 = tb + standoff;                    // tool back face
   const dTF = d0 + P.thickness + clrD;         // front of the tool space
   const kind = MOUNTS[P.mount].kind;
-  const r = (P.boltHole || BOLT_HOLE) / 2;
   // clip geometry (shadow plate)
   const clipPt = 2.0, clipW = 10, clipBo = Math.max(0.8, P.clipBo || 1.5), barbT = 2.4;
   const recess = Math.max(0, Math.min(P.thickness, P.recess === undefined ? 2 : P.recess));
@@ -361,10 +484,9 @@ function buildFlat(P, tb, wall, floor, fit, label, warnings) {
   const bottomSpace = style === 'clips' ? clipPt + 3 : seatT + G + 1;
   const topSpace = style === 'clips' ? clipPt + 3 : Math.max(wall, 3) + 1;
   const labelBand = label ? label.height + 5 : 0;
-  const boltBand = kind === 'bolt' ? 2 * r + 7.5 : 0;
   const side = style === 'clips' ? Math.max(wall, 4) : Math.max(wall, 4);
   const W = snap(pw + 2 * side, P.grid);
-  const needH = bottomSpace + ph + topSpace + labelBand + boltBand;
+  const needH = Math.max(minPlate(P.mount), bottomSpace + ph + topSpace + labelBand);
   const Hb = P.grid ? snap(needH, true) : needH;
   const sx = (W - pw) / 2 - pb.x0;
   const sz = bottomSpace - pb.y0;
@@ -383,8 +505,8 @@ function buildFlat(P, tb, wall, floor, fit, label, warnings) {
     const ring = KK.subtract(KK.prism(outer, -(tb + 1), -(tb - 0.45), KK.AX.y), KK.prism(inner, -(tb + 2), -(tb - 1), KK.AX.y));
     plate = KK.subtract(plate, ring);
   }
-  const mf = mountFeatures({ mount: P.mount, W, Hb, fit, tb, printUpright, boltHole: P.boltHole });
-  mountWarnings(P.mount, W, warnings);
+  const mf = mountFeatures({ mount: P.mount, W, Hb, fit, tb, printUpright, snapCount: P.snapCount, skadisStyle: P.skadisStyle });
+  mountWarnings(P.mount, W, warnings, P);
 
   // a support block for x in [x0,x1]: seat follows the lower envelope, lip in front, spacer behind
   function supportBlock(x0, x1, samples) {
@@ -493,7 +615,7 @@ function buildFlat(P, tb, wall, floor, fit, label, warnings) {
     pocket, supports: supportsDraw, clips: clipsDraw, labelBox, marks: mf.marks,
   };
   const depth = style === 'clips' ? dTF + barbT : dTF + lipT;
-  const dims = { width: W, height: Hb, depth, standoff, backThickness: tb, gridW: W / GRID, gridH: Hb / GRID };
+  const dims = { width: W, height: Hb, depth, standoff, backThickness: tb, gridW: W / PITCH, gridH: Hb / PITCH };
   return { solid, layout, dims, warnings, printRotate: printUpright ? 'none' : 'backDown' };
 }
 
@@ -519,17 +641,16 @@ function buildHorizontal(P, tb, wall, floor, fit, label, warnings) {
   const { notches, cutRegions } = placeNotches(P, pocket, sx, sy);
   const notch = notches[0] || null;
   // back plate height
-  let need = Math.max(T, GRID);
+  let need = Math.max(T, PITCH);
   const kind = MOUNTS[P.mount].kind;
-  if (kind === 'bolt') need = Math.max(need, T + (P.boltHole || BOLT_HOLE) + 7.5);
-  if (kind === 'peg') need = Math.max(need, GRID);
+  need = Math.max(need, minPlate(P.mount));
   const Hb = P.grid ? snap(need, true) : need;
 
   const parts = [];
   const tray = KK.prism([{ outer: KK.roundRectRing(0, yFront, W, yBack, 3, [true, true, false, false]), holes: [] }], 0, T, KK.AX.z);
   const back = KK.prism([{ outer: KK.roundRectRing(0, 0, W, Hb, 2, [false, false, true, true]), holes: [] }], -tb, 0, KK.AX.y);
-  const mf = mountFeatures({ mount: P.mount, W, Hb, fit, tb, printUpright: true, boltHole: P.boltHole });
-  mountWarnings(P.mount, W, warnings);
+  const mf = mountFeatures({ mount: P.mount, W, Hb, fit, tb, printUpright: true, snapCount: P.snapCount, skadisStyle: P.skadisStyle });
+  mountWarnings(P.mount, W, warnings, P);
   let solid = KK.unionAll([back, tray, ...mf.adds]);
 
   const cuts = [KK.prism(cutRegions, floor, T + 1, KK.AX.z)];
@@ -569,7 +690,7 @@ function buildHorizontal(P, tb, wall, floor, fit, label, warnings) {
     back: KK.rectRing(0, -tb, W, 0),
     pocket, notch, notches, labelBox, marks: mf.marks,
   };
-  const dims = { width: W, height: Hb, depth: D, trayHeight: T, backThickness: tb, gridW: W / GRID, gridH: Hb / GRID };
+  const dims = { width: W, height: Hb, depth: D, trayHeight: T, backThickness: tb, gridW: W / PITCH, gridH: Hb / PITCH };
   return { solid, layout, dims, warnings, printRotate: 'none' };
 }
 
@@ -599,13 +720,14 @@ function buildVertical(P, tb, wall, floor, fit, label, warnings) {
   if (W > 90) warnings.push('The retainer bar bridges ' + Math.round(W - 2 * wall) + ' mm across the pocket. Make sure your printer can bridge that far, or narrow the tool outline.');
 
   const kind = MOUNTS[P.mount].kind;
-  let Hb = Hc;
-  if (kind === 'bolt') { const bh = (P.boltHole || BOLT_HOLE) + 7.5; Hb = P.grid ? snap(Hc + bh, true) : Hc + bh; }
+  // the cradle prints on its back, except with snaps or SKÅDIS parts on the back: then it stands upright
+  const upright = !!BACK_MOUNTS[kind];
+  let Hb = Math.max(Hc, minPlate(P.mount));
 
   const back = KK.prism([{ outer: KK.roundRectRing(0, 0, W, Hb, 2.5), holes: [] }], -tb, 0, KK.AX.y);
   const body = KK.prism([{ outer: KK.roundRectRing(0, 0, W, Hc, 2.5), holes: [] }], -dFront, -(tb - 0.5), KK.AX.y);
-  const mf = mountFeatures({ mount: P.mount, W, Hb, fit, tb, printUpright: false, boltHole: P.boltHole });
-  mountWarnings(P.mount, W, warnings);
+  const mf = mountFeatures({ mount: P.mount, W, Hb, fit, tb, printUpright: upright, snapCount: P.snapCount, skadisStyle: P.skadisStyle });
+  mountWarnings(P.mount, W, warnings, P);
   let solid = KK.union(back, body);
   const cuts = [KK.prism(pocket, -dFront - 1, -(tb + floor), KK.AX.y), ...mf.cuts];
   solid = KK.subtract(solid, KK.unionAll(cuts));
@@ -625,29 +747,32 @@ function buildVertical(P, tb, wall, floor, fit, label, warnings) {
     footprint: KK.roundRectRing(0, 0, W, Hc, 2.5), back: KK.roundRectRing(0, 0, W, Hb, 2.5),
     pocket, bar: { y0: zb0, y1: zb1 }, labelBox, marks: mf.marks,
   };
-  const dims = { width: W, height: Hb, depth: dFront + barT, cradleHeight: Hc, backThickness: tb, gridW: W / GRID, gridH: Hb / GRID };
-  return { solid, layout, dims, warnings, printRotate: 'backDown' };
+  if (mf.adds.length) solid = KK.union(solid, KK.unionAll(mf.adds));
+  const dims = { width: W, height: Hb, depth: dFront + barT, cradleHeight: Hc, backThickness: tb, gridW: W / PITCH, gridH: Hb / PITCH };
+  return { solid, layout, dims, warnings, printRotate: upright ? 'none' : 'backDown' };
 }
 
 // test-fit coupon for the chosen mount
-function buildCoupon(mount, fit, boltHole, opts) {
+function buildCoupon(mount, fit, opts) {
   const kind = MOUNTS[mount].kind;
+  PITCH = gridOf(mount);
   if (kind === 'gridfinity') {
     // a 1x1x2 test block: checks the feet in a baseplate, the magnet holes and the stacking lip
     const res = buildGridfinity({ outline: KK.rectRing(-8, -8, 8, 8), clearance: 0.5, pocketDepth: 3, thickness: 3, gfLip: true, gfMagnets: !opts || opts.magnets !== false, gfUnits: 2, notch: null }, 1.2, 1.2, null, []);
     return { solid: res.solid, printRotate: 'none' };
   }
   const tb = backThickness(mount);
-  if (kind === 'peg') {
-    const W = 25, Hb = 50;
+  if (BACK_MOUNTS[kind]) {
+    // a small plate with one snap (or one SKÅDIS clip/hook) and a foot so it stands upright on the bed
+    const W = kind === 'snap' ? 25 : 30, Hb = kind === 'snap' ? 25 : 20;
     const back = KK.prism([{ outer: KK.rectRing(0, 0, W, Hb), holes: [] }], -tb, 0, KK.AX.y);
-    const foot = KK.box(0, -(tb + 18), 0, W, -(tb - 0.5), 3);
-    const mf = mountFeatures({ mount, W, Hb, fit, tb, printUpright: true });
+    const foot = KK.box(0, -(tb + 12), 0, W, -(tb - 0.5), 3);
+    const mf = mountFeatures({ mount, W, Hb, fit, tb, printUpright: true, snapCount: 'auto', skadisStyle: opts && opts.skadisStyle });
     return { solid: KK.unionAll([back, foot, ...mf.adds]), printRotate: 'none' };
   }
-  const W = 25, Hb = kind === 'bolt' ? 30 : 30;
-  const back = KK.prism([{ outer: KK.roundRectRing(0, 0, kind === 'bolt' ? 30 : W, Hb, 2), holes: [] }], -tb, 0, KK.AX.y);
-  const mf = mountFeatures({ mount, W: kind === 'bolt' ? 30 : W, Hb, fit, tb, printUpright: false, boltHole });
+  const W = 25, Hb = 30;
+  const back = KK.prism([{ outer: KK.roundRectRing(0, 0, W, Hb, 2), holes: [] }], -tb, 0, KK.AX.y);
+  const mf = mountFeatures({ mount, W, Hb, fit, tb, printUpright: false });
   return { solid: KK.subtract(back, KK.unionAll(mf.cuts)), printRotate: 'backDown' };
 }
 
@@ -677,8 +802,17 @@ function finalize(result) {
 // one geometry job (used by the Web Worker and by the main-thread fallback)
 function runJob(job) {
   try {
-    const res = job.kind === 'coupon' ? buildCoupon(job.P.mount, job.P.fit, job.P.boltHole, { magnets: job.P.magnets }) : build(job.P);
-    const fin = finalize(res);
+    let res = job.kind === 'coupon' ? buildCoupon(job.P.mount, job.P.fit, { magnets: job.P.magnets, skadisStyle: job.P.skadisStyle }) : build(job.P);
+    let fin = finalize(res);
+    // rare exact coincidences can leave the CSG result with a few open edges: rebuild with the
+    // clearance nudged by a few microns (far below print resolution) and keep the first clean mesh
+    if (job.kind !== 'coupon' && !res.meshCheck.watertight) {
+      for (const d of [0.003, -0.003, 0.007]) {
+        const r2 = build(Object.assign({}, job.P, { clearance: job.P.clearance + d }));
+        const f2 = finalize(r2);
+        if (r2.meshCheck.watertight) { res = r2; fin = f2; break; }
+      }
+    }
     const flat = m => { const a = new Float32Array(m.tris.length * 9); let o = 0; for (const t of m.tris) for (const i of t) { const v = m.verts[i]; a[o++] = v[0]; a[o++] = v[1]; a[o++] = v[2]; } return a; };
     const pos = flat(fin.print), wpos = flat(fin.world);
     const stl = KK.stlBinary(fin.print, job.name || '');
@@ -688,6 +822,6 @@ function runJob(job) {
   }
 }
 
-return { build, buildCoupon, finalize, runJob, pegAllowed, MOUNTS, PROFILES, backThickness, GRID, TILE_T, PEG_DIAG, BOLT_HOLE };
+return { build, buildCoupon, finalize, runJob, backMountAllowed, MOUNTS, PROFILES, SNAP, SKADIS, backThickness, GRID, TILE_T, gridOf, snapSolid, snapCenters, skadisCenters };
 })();
 if (typeof module !== 'undefined') module.exports = B;

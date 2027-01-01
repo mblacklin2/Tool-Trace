@@ -22,8 +22,18 @@ Holder types
 | Gridfinity bin | 42 mm grid drawer bin with a tool pocket, optional stacking lip and magnet holes (tray style only) | flat on its feet |
 
 Mounts: Multipoint slot (community beta profile), Multiconnect slot (published profile), Multipoint Rail channel (beta),
-Big Thread bolt holes, pegboard hooks (upright-printed holders only), or a Gridfinity bin instead of a board mount.
+Multiboard octagon snaps, IKEA SKÅDIS (push-in clips or classic hooks), or a Gridfinity bin instead of a board mount.
 A fit-test coupon STL is available for each (for Gridfinity: a 1×1×2 block to check the feet, magnets and lip).
+
+- **Octagon snaps** push into the Multiboard large holes (Multiholes, 25 mm grid): a 21.1 mm octagonal plug 6.2 mm long
+  with a latch ridge on top and two spring arms with bumps, modelled on a working push-fit snap. Default: the outer
+  holes of the top row (plus the bottom row on tall plates); every hole in the top row or every hole are options.
+  The underside is a 45° V so the snaps print upright without supports.
+- **IKEA SKÅDIS** (5 × 15 mm slots on a 40 mm grid, 5 mm board; the plate snaps to a 20 mm grid): push-in clips with
+  two barbed fingers and a 45° underside print without supports; classic hooks (tab plus a lip that drops behind the
+  board) need slicer supports under the lips. Both add anti-tilt pegs in the slots 40 mm lower when the plate reaches.
+- Snaps and SKÅDIS parts stick out of the back, so those holders print standing upright (the vertical cradle too);
+  they are not offered for the shadow plate, which prints on its back.
 
 Finger notches (trays and Gridfinity bins): add up to eight, each with its own diameter. In the Layout view, drag a
 notch to move it, double-click the pocket edge to add one, or select one and press Delete. Notches snap to the pocket

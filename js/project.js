@@ -69,12 +69,15 @@
 
   const DESIGN_RANGES = {
     thickness: [0.5, 120], clearance: [0, 5], wall: [1, 20], floor: [0.4, 20], pdepth: [0.5, 60],
-    cpct: [0, 100], fit: [-1, 1], bolth: [10, 40], notchD: [5, 60], barPos: [0, 100], barH: [3, 40],
+    cpct: [0, 100], fit: [-1, 1], notchD: [5, 60], barPos: [0, 100], barH: [3, 40],
     labelSize: [2, 30], standoff: [0, 40], lipH: [1, 40], seatT: [1, 40], recess: [0, 20],
   };
   const DESIGN_ENUMS = {
     mode: ['horizontal', 'vertical', 'flat'],
-    mount: ['multipoint', 'multiconnect', 'rail', 'bolt', 'gridfinity', 'pegboard'],
+    // removed mounts (Big Thread bolts, pegboard hooks) in older files fall back to the default
+    mount: ['multipoint', 'multiconnect', 'rail', 'snap', 'skadis', 'gridfinity'],
+    snapCount: ['auto', 'row', 'all'],
+    skadisStyle: ['clips', 'hooks'],
     flatStyle: ['hooks', 'ledge', 'clips'],
     hookCount: ['auto', '1', '2', '3', '4', '5', '6'],
     gfUnits: ['auto', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12'],

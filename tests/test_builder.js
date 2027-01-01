@@ -31,23 +31,22 @@ const label = { height: 6, width: 30, regions: [
 ] };
 
 const configs = [];
+const MOUNTS = ['multipoint', 'multiconnect', 'rail', 'snap', 'skadis', 'skadis-hooks'];
+const BACK = m => m === 'snap' || m.startsWith('skadis');
 for (const mode of ['horizontal', 'vertical'])
-  for (const mount of ['multipoint', 'multiconnect', 'rail', 'bolt', 'pegboard'])
-    for (const lab of [false, true]) {
-      if (mode === 'vertical' && mount === 'pegboard') continue;
-      configs.push({ mode, mount, lab });
-    }
+  for (const mount of MOUNTS)
+    for (const lab of [false, true]) configs.push({ mode, mount, lab });
 for (const style of ['hooks', 'ledge', 'clips'])
-  for (const mount of ['multipoint', 'multiconnect', 'rail', 'bolt', 'pegboard'])
+  for (const mount of MOUNTS)
     for (const [lab, so] of [[false, 0], [true, 8]]) {
-      if (style === 'clips' && mount === 'pegboard') continue;
+      if (style === 'clips' && BACK(mount)) continue;
       configs.push({ mode: 'flat', style, mount, lab, so });
     }
 for (const [lip, mag, lab] of [[true, true, false], [true, false, true], [false, true, true], [false, false, false]])
   configs.push({ mode: 'horizontal', mount: 'gridfinity', lab, gf: { lip, mag } });
 for (const c of configs) {
   const P = {
-    outline, mode: c.mode, mount: c.mount, thickness: 12, clearance: 1.0, wall: 3, floor: 2.4,
+    outline, mode: c.mode, mount: c.mount.replace('-hooks', ''), skadisStyle: c.mount.endsWith('-hooks') ? 'hooks' : 'clips', snapCount: 'auto', thickness: 12, clearance: 1.0, wall: 3, floor: 2.4,
     pocketDepth: 10, cradlePct: 0.5, barPos: 0.35, barH: 10, barT: 3, grid: true, fit: 0,
     notch: { enabled: c.mode === 'horizontal', diameter: 22, at: null }, label: c.lab ? label : null,
     flatStyle: c.style, standoff: c.so || 0, engrave: true,
@@ -64,10 +63,37 @@ for (const c of configs) {
   if (!okk) fails++;
   console.log((okk ? 'ok  ' : 'FAIL'), (c.mode + (c.style ? ':' + c.style : '') + (c.so ? '+so' : '') + (c.gf ? (c.gf.lip ? '+lip' : '') + (c.gf.mag ? '+mag' : '') : '')).padEnd(18), c.mount.padEnd(12), c.lab ? 'label' : '     ', 'tris', String(chk.tris).padStart(6), 'open', chk.open, 'dup', chk.dup,
     'vol', vol.toFixed(0), 'dims', JSON.stringify(res.dims), ms + 'ms', res.warnings.length ? 'W:' + res.warnings.length : '');
-  if ((c.lab && (c.mount === 'multiconnect' || c.mount === 'pegboard')) || c.gf) fs.writeFileSync(`out_${c.mode}${c.style ? '_' + c.style : ''}_${c.mount}${c.gf ? (c.gf.lip ? '_lip' : '') + (c.gf.mag ? '_mag' : '') : ''}.stl`, Buffer.from(K.stlBinary(fin.print, 'test')));
+  // back-mounted parts must print upright (nothing pointing into the bed)
+  if (BACK(c.mount) && res.printRotate !== 'none') { fails++; console.log('FAIL back mount not printed upright', c); }
+  if ((c.lab && (c.mount === 'multiconnect' || c.mount === 'snap')) || c.gf) fs.writeFileSync(`out_${c.mode}${c.style ? '_' + c.style : ''}_${c.mount}${c.gf ? (c.gf.lip ? '_lip' : '') + (c.gf.mag ? '_mag' : '') : ''}.stl`, Buffer.from(K.stlBinary(fin.print, 'test')));
 }
-for (const mount of ['multipoint', 'multiconnect', 'rail', 'bolt', 'pegboard', 'gridfinity']) {
-  const cp = B.buildCoupon(mount, 0.1, 23);
+// the shadow plate refuses back-mounted parts
+for (const mount of ['snap', 'skadis']) {
+  let threw = false;
+  try { B.build({ outline, mode: 'flat', flatStyle: 'clips', mount, thickness: 12, clearance: 1, wall: 3, floor: 2.4, grid: true, fit: 0 }); } catch (e) { threw = /not available for the shadow plate/.test(e.message); }
+  if (!threw) fails++;
+  console.log((threw ? 'ok  ' : 'FAIL'), 'shadow plate refuses', mount);
+}
+// snap geometry: matches the measured push-fit snap
+{
+  const S = B.SNAP, one = K.finalizeMesh(B.snapSolid(0), { weld: 1e-5 }), chk = K.checkManifold(one), bb = K.finalBBox(one);
+  // beyond the tapered base: the latch ridge on top, the bumps on the arms, and the 45° V underneath
+  const tip = one.verts.filter(v => v[1] > S.t1 + 0.5);
+  const top = Math.max(...tip.map(v => v[2])), side = Math.max(...tip.map(v => v[0])), bot = Math.min(...tip.map(v => v[2]));
+  const okk = chk.open === 0 && chk.dup === 0 && Math.abs(bb.max[1] - S.len) < 1e-6 && Math.abs(bb.max[2] - S.r0) < 1e-6 &&
+    Math.abs(top - (S.r + 0.61)) < 1e-6 && Math.abs(side - (S.r + 0.48)) < 1e-6 && Math.abs(bot + S.r) < 1e-6;
+  if (!okk) fails++;
+  console.log((okk ? 'ok  ' : 'FAIL'), 'snap solid', 'length', bb.max[1].toFixed(2), 'base', bb.max[2].toFixed(2), 'ridge', top.toFixed(2), 'bumps', side.toFixed(2), 'bottom', bot.toFixed(2), 'tris', chk.tris);
+  const pts = B.snapCenters(150, 25, 'auto'), all = B.snapCenters(150, 75, 'all');
+  const ok2 = pts.length === 2 && pts[0][0] === 12.5 && pts[1][0] === 137.5 && pts[0][1] === 12.5 && all.length === 18;
+  if (!ok2) fails++;
+  console.log((ok2 ? 'ok  ' : 'FAIL'), 'snap positions on the 25 mm Multihole grid', JSON.stringify(pts), all.length);
+  const xs = B.skadisCenters(140), ok3 = xs.length === 4 && xs[1] - xs[0] === 40 && Math.abs(xs[0] + xs[3] - 140) < 1e-9;
+  if (!ok3) fails++;
+  console.log((ok3 ? 'ok  ' : 'FAIL'), 'SKÅDIS columns 40 mm apart, centred', JSON.stringify(xs));
+}
+for (const mount of ['multipoint', 'multiconnect', 'rail', 'snap', 'skadis', 'skadis-hooks', 'gridfinity']) {
+  const cp = B.buildCoupon(mount.replace('-hooks', ''), 0.1, { skadisStyle: mount.endsWith('-hooks') ? 'hooks' : 'clips' });
   const fin = B.finalize(cp);
   const chk = K.checkManifold(fin.print);
   const vol = K.meshVolume(fin.print);

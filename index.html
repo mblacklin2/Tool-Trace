@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/app.css?v=r9">
+<link rel="stylesheet" href="css/app.css?v=r10">
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
 </head>
 <body>
@@ -243,6 +243,26 @@
         <h3>Mount or storage system</h3>
         <div class="mounts" id="mounts"></div>
       </div>
+      <div class="group" id="snapGroup">
+        <h3>Octagon snaps</h3>
+        <div class="field">
+          <label for="snapCount">Snaps</label><span></span>
+          <select id="snapCount" class="full">
+            <option value="auto">Outer holes of the top row (recommended)</option>
+            <option value="row">Every hole in the top row</option>
+            <option value="all">Every hole the holder covers</option>
+          </select>
+        </div>
+        <p class="hint">Each snap pushes into a Multiboard large hole (Multihole) and clicks in behind its spring arms. More snaps hold tighter but are harder to pull off. The underside is a 45° V so the snaps print without supports.</p>
+      </div>
+      <div class="group" id="skadisGroup">
+        <h3>IKEA SKÅDIS</h3>
+        <div class="seg" id="skadisSeg" role="group" aria-label="SKÅDIS attachment">
+          <button type="button" data-style="clips" class="on">Push-in clips</button>
+          <button type="button" data-style="hooks">Classic hooks</button>
+        </div>
+        <p class="hint" id="skadisHint"></p>
+      </div>
       <div class="group" id="gfGroup">
         <h3>Gridfinity bin</h3>
         <div class="field">
@@ -302,13 +322,9 @@
           </div>
           <label for="fit">Mount fit adjustment</label><span class="val" id="fitV"></span>
           <input type="range" id="fit" min="-0.2" max="0.4" step="0.05">
-          <div class="full" id="boltWrap" style="display:contents">
-            <label for="bolth">Bolt hole diameter</label><span class="val" id="bolthV"></span>
-            <input type="range" id="bolth" min="22.6" max="24" step="0.1">
-          </div>
         </div>
         <p class="hint">Mount fit widens (+) or tightens (−) the mount features. Print the fit-test coupon to tune it.</p>
-        <label class="toggle" id="gridRow"><span>Snap size to the 25 mm grid</span><input type="checkbox" id="grid"></label>
+        <label class="toggle" id="gridRow"><span id="gridLabel">Snap size to the 25 mm grid</span><input type="checkbox" id="grid"></label>
       </div>
       <div class="group" id="notchGroup">
         <h3>Finger notches</h3>
@@ -374,15 +390,15 @@
 </dialog>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <footer class="foot">
-  Tool-Trace runs entirely in your browser. Compatible with the <a href="https://multiboard.io">Multiboard</a> 25 mm grid system; not affiliated with Multiboard. Mount profiles: Multiconnect receiver as published by DavidD and QuackWorks; Multipoint uses the community “Multipoint Beta” profile, so print the fit-test coupon first. AI trace: <a href="https://huggingface.co/Xenova/slimsam-77-uniform">SlimSAM</a> via <a href="https://github.com/huggingface/transformers.js">Transformers.js</a>. <a href="NOTICE.md">Credits &amp; licences</a>.
+  Tool-Trace runs entirely in your browser. Compatible with the <a href="https://multiboard.io">Multiboard</a> 25 mm grid system; not affiliated with Multiboard. Mount profiles: Multiconnect receiver as published by DavidD and QuackWorks; Multipoint uses the community “Multipoint Beta” profile and the octagon snap is modelled on a community push-fit snap, so print the fit-test coupon first. IKEA SKÅDIS slot sizes are community measurements; not affiliated with IKEA. AI trace: <a href="https://huggingface.co/Xenova/slimsam-77-uniform">SlimSAM</a> via <a href="https://github.com/huggingface/transformers.js">Transformers.js</a>. <a href="NOTICE.md">Credits &amp; licences</a>.
 </footer>
 
-<script>window.TT_VERSION = 'r9';</script>
-<script src="js/kernel.js?v=r9"></script>
-<script src="js/builder.js?v=r9"></script>
-<script src="js/tags.js?v=r9"></script>
-<script src="js/vision.js?v=r9"></script>
-<script src="js/project.js?v=r9"></script>
-<script src="js/app.js?v=r9"></script>
+<script>window.TT_VERSION = 'r10';</script>
+<script src="js/kernel.js?v=r10"></script>
+<script src="js/builder.js?v=r10"></script>
+<script src="js/tags.js?v=r10"></script>
+<script src="js/vision.js?v=r10"></script>
+<script src="js/project.js?v=r10"></script>
+<script src="js/app.js?v=r10"></script>
 </body>
 </html>

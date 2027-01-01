@@ -8,7 +8,7 @@ const throws = (fn, re, m) => { try { fn(); ok(false, m + ' (did not throw)'); }
 
 const DEF = {
   mode: 'horizontal', mount: 'multipoint', thickness: 12, clearance: 0.8, wall: 3, floor: 2.4,
-  pdepth: null, cpct: 50, fit: 0, bolth: 23.0, grid: true, notchOn: true, notchD: 22, notches: [{ at: null, d: 22 }],
+  pdepth: null, cpct: 50, fit: 0, grid: true, snapCount: 'auto', skadisStyle: 'clips', notchOn: true, notchD: 22, notches: [{ at: null, d: 22 }],
   barPos: 40, barH: 10, label: '', labelSize: 7,
   flatStyle: 'hooks', standoff: 0, hookCount: 'auto', lipH: 6, seatT: 6, recess: 2, engrave: true,
   gfUnits: 'auto', gfLip: true, gfMag: false,
@@ -53,7 +53,7 @@ ok(P2.design.notches.length === 1 && P2.design.notches[0].d === 40, 'sanitises n
 
 // multiple notches through the builder
 const base = { outline: K.roundRectRing(-60, -12, 60, 12, 8, null, 6), mode: 'horizontal', thickness: 8, clearance: 0.8, wall: 3, floor: 2.4, pocketDepth: 8,
-  cradlePct: .5, barPos: .4, barH: 10, barT: 3, grid: true, fit: 0, boltHole: 23, label: null, flatStyle: 'hooks', standoff: 0, hookCount: 'auto',
+  cradlePct: .5, barPos: .4, barH: 10, barT: 3, grid: true, fit: 0, label: null, flatStyle: 'hooks', standoff: 0, hookCount: 'auto',
   lipH: 6, lipT: 3.6, seatT: 6, recess: 2, engrave: true, gfUnits: 'auto', gfLip: true, gfMagnets: false };
 for (const mount of ['multipoint', 'gridfinity']) {
   for (const notches of [[], [{ at: null, diameter: 22 }], [{ at: [-40, -12], diameter: 20 }, { at: [40, -12], diameter: 16 }, { at: [0, 12], diameter: 18 }]]) {

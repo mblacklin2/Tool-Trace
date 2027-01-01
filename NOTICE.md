@@ -6,6 +6,9 @@
 - Multiconnect receiver profile (DavidD's Multiconnect), as published in QuackWorks by Andy Levesque (BlackjackDuck) and Hands on Katie – QuackWorks is licensed CC BY-NC-SA 4.0. Only dimensional values are used here.
 - "Multipoint Beta" dovetail spec from QuackWorks (credited there to SnazzyGreenWarrior). Community beta – verify with the fit-test coupon.
 - Multiboard tile thread and hole dimensions as documented in asciipip/multiboard-parametric-stacked.
+- Octagon snap: a parametric model whose dimensions were measured from a working push-fit Multiboard snap (a user-supplied tweezer holder). No mesh from that part is included. Its underside is changed to a 45° V so it prints standing up without supports.
+
+**IKEA SKÅDIS** is a product of IKEA; Tool-Trace is not affiliated with IKEA. IKEA publishes no slot drawing, so the 5 × 15 mm slot, the 40 mm grid with its 20 mm offset rows and the 5 mm board thickness come from several independent community measurements. The push-in clips and classic hooks are original designs.
 
 **Gridfinity** is an open-source storage system by Zack Freedman (MIT License). Bin dimensions follow the community specification (printables.com/model/417152) and gridfinity-rebuilt-openscad (MIT).
 

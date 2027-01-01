@@ -15,7 +15,7 @@ const S = {
   rot: 0,
   d: {
     mode: 'horizontal', mount: 'multipoint', thickness: 12, clearance: 0.8, wall: 3, floor: 2.4,
-    pdepth: null, cpct: 50, fit: 0, bolth: 23.0, grid: true, notchOn: true, notchD: 22, notches: [{ at: null, d: 22 }],
+    pdepth: null, cpct: 50, fit: 0, grid: true, snapCount: 'auto', skadisStyle: 'clips', notchOn: true, notchD: 22, notches: [{ at: null, d: 22 }],
     barPos: 40, barH: 10, label: '', labelSize: 7,
     flatStyle: 'hooks', standoff: 0, hookCount: 'auto', lipH: 6, seatT: 6, recess: 2, engrave: true,
     gfUnits: 'auto', gfLip: true, gfMag: false,
@@ -27,9 +27,9 @@ const MOUNT_UI = [
   { id: 'multipoint', name: 'Multipoint slot', tag: ['beta', 'beta profile'], desc: 'Slides down onto Multipoint pegs screwed into the board. Uses the community Multipoint profile, so print the fit-test coupon first.' },
   { id: 'multiconnect', name: 'Multiconnect slot', tag: ['exact', 'published profile'], desc: 'Slides down onto Multiconnect connectors in the board’s large holes. Uses the published Multiconnect receiver profile.' },
   { id: 'rail', name: 'Multipoint Rail', tag: ['beta', 'beta profile'], desc: 'A horizontal channel that slides sideways onto a Multipoint Rail. Same beta profile as the Multipoint slot.' },
-  { id: 'bolt', name: 'Big-thread bolts', tag: null, desc: 'Two 23 mm holes on the 25 mm grid for official Multiboard 9 mm Big Thread flat-head bolts. The plate is 3 mm thick there.' },
+  { id: 'snap', name: 'Octagon snaps', tag: ['beta', 'Multiboard'], desc: 'Octagonal push-in snaps on the back that click into the board’s large holes. No extra hardware. Not for the shadow plate.' },
+  { id: 'skadis', name: 'IKEA SKÅDIS', tag: null, desc: 'Push-in clips or classic hooks for the 5 × 15 mm slots of an IKEA SKÅDIS pegboard (40 mm apart). Not for the shadow plate.' },
   { id: 'gridfinity', name: 'Gridfinity bin', tag: ['exact', '42 mm standard'], desc: 'A drawer bin on the 42 mm Gridfinity grid with a tool-shaped pocket, optional stacking lip and magnet holes. Tray style only; no board mount.' },
-  { id: 'pegboard', name: 'Pegboard hooks', tag: null, desc: 'Hooks drop into the board’s small pegboard holes. Needs a gap of 6.25 mm or more behind the tiles. Horizontal cradle only.' },
 ];
 
 /* -------------------------------------------------------------- utilities */
@@ -110,7 +110,7 @@ function updateStageChrome() {
     if (S.result && S.result.dims) {
       const d = S.result.dims;
       if (d.gridfinity) { chip('Gridfinity ' + d.gridW + ' × ' + d.gridH + ' × ' + d.units + 'u'); chip(fmt(d.width, 1) + ' × ' + fmt(d.height, 1) + ' mm'); }
-      else { chip(fmt(d.width, 0) + ' × ' + fmt(d.height, 0) + ' mm on the board'); chip(d.gridW + ' × ' + d.gridH + ' cells'); }
+      else { chip(fmt(d.width, 0) + ' × ' + fmt(d.height, 0) + ' mm on the board'); if (S.d.mount !== 'skadis') chip(d.gridW + ' × ' + d.gridH + ' cells'); }
       const c = S.result.check;
       if (c) chip(c.watertight ? 'Watertight mesh' : 'Mesh has ' + (c.openEdges + c.nonManifold) + ' bad edges', c.watertight ? 'good' : 'warn');
     }
@@ -816,7 +816,7 @@ function designOutline() {
 function renderMounts() {
   const box = $('mounts'); box.innerHTML = '';
   for (const m of MOUNT_UI) {
-    const disabled = m.id === 'pegboard' && !pegOK();
+    const disabled = BACK_MOUNT[m.id] && !backMountOK();
     const lab = document.createElement('label');
     lab.className = 'mount' + (S.d.mount === m.id ? ' on' : '') + (disabled ? ' off' : '');
     const inp = document.createElement('input'); inp.type = 'radio'; inp.name = 'mount'; inp.value = m.id; inp.id = 'mount-' + m.id;
@@ -824,7 +824,7 @@ function renderMounts() {
     inp.addEventListener('change', () => { S.d.mount = m.id; renderMounts(); syncDesignUI(); requestBuild(); });
     const b = document.createElement('b'); b.textContent = m.name;
     if (m.tag) { const t = document.createElement('span'); t.className = 'tag ' + m.tag[0]; t.textContent = m.tag[1]; b.appendChild(t); }
-    const sm = document.createElement('small'); sm.textContent = disabled ? (S.d.mode === 'vertical' ? 'Not available for the vertical cradle: it prints on its back, so the hooks would point into the print bed.' : 'Not available for the shadow plate: it prints on its back, so the hooks would point into the print bed.') : m.desc;
+    const sm = document.createElement('small'); sm.textContent = disabled ? 'Not available for the shadow plate: it prints on its back, so these would point into the print bed.' : m.desc;
     lab.append(inp, b, sm);
     box.appendChild(lab);
   }
@@ -832,17 +832,26 @@ function renderMounts() {
 const sliders = [
   ['clear', 'clearance', v => fmt(v) + ' mm'], ['wall', 'wall', v => fmt(v) + ' mm'], ['floor', 'floor', v => fmt(v) + ' mm'],
   ['cpct', 'cpct', v => Math.round(v) + '%'], ['fit', 'fit', v => (v > 0 ? '+' : v < 0 ? '−' : '±') + fmt(Math.abs(v), 2) + ' mm'],
-  ['bolth', 'bolth', v => fmt(v) + ' mm'], ['barPos', 'barPos', v => Math.round(v) + '%'],
+  ['barPos', 'barPos', v => Math.round(v) + '%'],
   ['barH', 'barH', v => Math.round(v) + ' mm'], ['labelSize', 'labelSize', v => fmt(v) + ' mm'],
   ['standoff', 'standoff', v => fmt(v) + ' mm'], ['lipH', 'lipH', v => fmt(v) + ' mm'], ['seatT', 'seatT', v => fmt(v) + ' mm'],
   ['recess', 'recess', v => fmt(v) + ' mm'],
 ];
-function pegOK() { return S.d.mode === 'horizontal' || (S.d.mode === 'flat' && S.d.flatStyle !== 'clips'); }
+const BACK_MOUNT = { snap: true, skadis: true }; // stick out of the back: the holder has to print upright
+function backMountOK() { return !(S.d.mode === 'flat' && S.d.flatStyle === 'clips'); }
 function syncDesignUI() {
   const d = S.d;
   if (!S.rotDone && S.outline) { straighten(); S.rotDone = true; }
   [...$('modeCards').children].forEach(c => c.classList.toggle('on', c.dataset.mode === d.mode));
-  if (d.mount === 'pegboard' && !pegOK()) d.mount = 'multipoint';
+  if (BACK_MOUNT[d.mount] && !backMountOK()) d.mount = 'multipoint';
+  $('snapGroup').style.display = d.mount === 'snap' ? '' : 'none';
+  $('skadisGroup').style.display = d.mount === 'skadis' ? '' : 'none';
+  $('snapCount').value = d.snapCount;
+  [...$('skadisSeg').children].forEach(b => b.classList.toggle('on', b.dataset.style === d.skadisStyle));
+  $('skadisHint').textContent = d.skadisStyle === 'hooks'
+    ? 'Classic hooks: a tab goes through the slot and a lip drops down behind the board, like IKEA’s own hooks. Lift the holder to take it off. The lips need slicer supports (build plate only).'
+    : 'Push-in clips: two barbed fingers squeeze through each slot and spring out behind the 5 mm board. They print without supports. Pull firmly to take the holder off.';
+  $('gridLabel').textContent = d.mount === 'skadis' ? 'Snap size to the 20 mm SKÅDIS grid' : 'Snap size to the 25 mm grid';
   const gf = d.mount === 'gridfinity';
   if (gf && d.mode !== 'horizontal') { d.mode = 'horizontal'; if (S.outline) straighten(); }
   [...$('modeCards').children].forEach(c => {
@@ -871,7 +880,6 @@ function syncDesignUI() {
   $('grid').checked = d.grid; $('notchOn').checked = d.notchOn; $('labelText').value = d.label;
   $('pdWrap').style.display = d.mode === 'horizontal' ? 'contents' : 'none';
   $('cpWrap').style.display = d.mode === 'vertical' ? 'contents' : 'none';
-  $('boltWrap').style.display = d.mount === 'bolt' ? 'contents' : 'none';
   $('notchGroup').style.display = d.mode === 'horizontal' ? '' : 'none';
   renderNotchList();
   $('barGroup').style.display = d.mode === 'vertical' ? '' : 'none';
@@ -890,6 +898,11 @@ $('flatSeg').addEventListener('click', e => {
   S.d.flatStyle = b.dataset.style; syncDesignUI(); requestBuild();
 });
 $('gfUnits').addEventListener('change', e => { S.d.gfUnits = e.target.value; requestBuild(); });
+$('snapCount').addEventListener('change', e => { S.d.snapCount = e.target.value; requestBuild(); });
+$('skadisSeg').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b || b.dataset.style === S.d.skadisStyle) return;
+  S.d.skadisStyle = b.dataset.style; syncDesignUI(); requestBuild();
+});
 $('gfLip').addEventListener('change', e => { S.d.gfLip = e.target.checked; requestBuild(); });
 $('gfMag').addEventListener('change', e => { S.d.gfMag = e.target.checked; requestBuild(); });
 $('hookCount').addEventListener('change', e => { S.d.hookCount = e.target.value; requestBuild(); });
@@ -985,7 +998,8 @@ function currentParams() {
   return {
     outline: designOutline(), mode: d.mode, mount: d.mount, thickness: d.thickness, clearance: d.clearance,
     wall: d.wall, floor: d.floor, pocketDepth: d.pdepth == null ? Math.min(60, d.thickness) : d.pdepth,
-    cradlePct: d.cpct / 100, barPos: d.barPos / 100, barH: d.barH, barT: 3, grid: d.grid, fit: d.fit, boltHole: d.bolth,
+    cradlePct: d.cpct / 100, barPos: d.barPos / 100, barH: d.barH, barT: 3, grid: d.grid, fit: d.fit,
+    snapCount: d.snapCount, skadisStyle: d.skadisStyle,
     notches: d.mode === 'horizontal' && d.notchOn ? d.notches.map(n => ({ at: n.at ? toDesign(n.at) : null, diameter: n.d })) : [],
     label: lab,
     flatStyle: d.flatStyle, standoff: d.standoff, hookCount: d.hookCount === 'auto' ? 'auto' : +d.hookCount,
@@ -1035,7 +1049,13 @@ function renderResult(err) {
     for (const w of r.warnings) { const li = document.createElement('li'); li.className = 'note warn'; li.textContent = w; wl.appendChild(li); }
     return;
   }
-  const rows = [['Footprint on the board', `${fmt(d.width, 1)} × ${fmt(d.height, 1)} mm`], ['Grid cells', `${fmt(d.gridW, d.gridW % 1 ? 2 : 0)} × ${fmt(d.gridH, d.gridH % 1 ? 2 : 0)}`], ['Sticks out from the board', fmt(d.depth, 1) + ' mm']];
+  const marks = (r.layout && r.layout.marks) || [];
+  const rows = [['Footprint on the board', `${fmt(d.width, 1)} × ${fmt(d.height, 1)} mm`],
+    S.d.mount === 'skadis'
+      ? ['SKÅDIS slots used', `${marks.filter(m => m.type === 'skadis').length} ${S.d.skadisStyle === 'hooks' ? 'hooks' : 'clips'}` + (marks.some(m => m.type === 'skadisStub') ? ` + ${marks.filter(m => m.type === 'skadisStub').length} pegs` : '')]
+      : ['Grid cells', `${fmt(d.gridW, d.gridW % 1 ? 2 : 0)} × ${fmt(d.gridH, d.gridH % 1 ? 2 : 0)}`],
+    ['Sticks out from the board', fmt(d.depth, 1) + ' mm']];
+  if (S.d.mount === 'snap') rows.push(['Snaps', String(marks.filter(m => m.type === 'snap').length)]);
   if (S.d.mode === 'horizontal') rows.push(['Tray height', fmt(d.trayHeight, 1) + ' mm']);
   else if (S.d.mode === 'vertical') rows.push(['Cradle height', fmt(d.cradleHeight, 1) + ' mm']);
   else rows.push(['Tool stand-off', fmt(d.standoff, 1) + ' mm']);
@@ -1045,7 +1065,7 @@ function renderResult(err) {
   for (const [k, v] of rows) { const dt = document.createElement('dt'); dt.textContent = k; const dd = document.createElement('dd'); dd.textContent = v; spec.append(dt, dd); }
   const warns = r.warnings.slice();
   if (S.d.mount === 'multipoint' || S.d.mount === 'rail') warns.push('The Multipoint profile is a community beta. Print the fit-test coupon and adjust “Mount fit” before printing the whole holder.');
-  if (S.d.mount === 'bolt') warns.push('Check that your bolt head is wider than the ' + fmt(S.d.bolth) + ' mm hole. The fit-test coupon has one hole to try.');
+  if (S.d.mount === 'snap') warns.push('The octagon snap is modelled on a community push-fit snap. Print the fit-test coupon and adjust “Mount fit” (+ is looser) before printing the whole holder.');
   for (const w of warns) { const li = document.createElement('li'); li.className = 'note warn'; li.textContent = w; wl.appendChild(li); }
 }
 function renderPrintNotes() {
@@ -1060,10 +1080,13 @@ function renderPrintNotes() {
     for (const n of notes) { const p = document.createElement('p'); p.textContent = n; el.appendChild(p); }
     return;
   }
+  const hookLips = d.mount === 'skadis' && d.skadisStyle === 'hooks';
   notes.push(d.mode === 'horizontal'
-    ? 'The STL is already oriented for printing: back plate standing up, tray flat on the bed. No supports are needed.'
+    ? 'The STL is already oriented for printing: back plate standing up, tray flat on the bed.' + (hookLips ? '' : ' No supports are needed.')
     : d.mode === 'vertical'
-      ? 'The STL is already oriented for printing: lying on its back with the pocket facing up. The retainer bar prints as a bridge, so make sure bridging is enabled.'
+      ? (BACK_MOUNT[d.mount]
+        ? 'The STL is already oriented for printing: standing upright on its bottom edge, so the ' + (d.mount === 'snap' ? 'snaps' : 'SKÅDIS parts') + ' on the back point sideways. The retainer bar prints as a bridge, so make sure bridging is enabled.'
+        : 'The STL is already oriented for printing: lying on its back with the pocket facing up. The retainer bar prints as a bridge, so make sure bridging is enabled.')
       : d.flatStyle === 'clips'
         ? 'The STL is already oriented for printing: lying on its back with the clips pointing up. PETG is recommended because the clips flex.'
         : 'The STL is already oriented for printing: standing on the bottom edge of the back plate, with 45° supports under each seat so no slicer supports are needed. Use a brim on tall holders.');
@@ -1072,10 +1095,13 @@ function renderPrintNotes() {
     multipoint: 'Screw Multipoints into the board, then slide the holder down onto them until it stops. Multipoints are on multiboard.io.',
     multiconnect: 'Fit Multiconnect connectors into the board’s large holes at the slot spacing (every 25 mm), then slide the holder down onto them.',
     rail: 'Mount a Multipoint Rail on the board and slide the holder on from one end.',
-    bolt: 'Hold the holder against the board with the holes over the large threaded holes, and fasten with 9 mm Big Thread flat-head bolts.',
-    pegboard: 'Tilt the holder, insert the hooks into the small pegboard holes, and rotate it down flat. Needs an offset gap behind the tiles.',
+    snap: 'Line the snaps up with the board’s large holes and push the holder straight in until the spring arms click. To remove it, pull straight out.',
+    skadis: d.skadisStyle === 'hooks'
+      ? 'Push the hook tabs through the top of the SKÅDIS slots, then let the holder drop down so the lips catch behind the board. The pegs lower down stop it tilting.'
+      : 'Press the clips straight into the SKÅDIS slots until the barbs click behind the board. The pegs lower down stop it tilting. Pull firmly to remove it.',
   }[d.mount];
   notes.push(mountNote);
+  if (hookLips) notes.push('Classic SKÅDIS hook lips start in mid-air: turn on supports from the build plate only. Push-in clips need no supports.');
   notes.push('Before you print the full holder, print the fit-test coupon for your mount type and adjust “Mount fit” if it’s too tight or too loose.');
   el.innerHTML = '';
   for (const n of notes) { const p = document.createElement('p'); p.textContent = n; el.appendChild(p); }
@@ -1101,7 +1127,7 @@ $('dlHolder').addEventListener('click', () => {
 $('dlCoupon').addEventListener('click', () => {
   status('dlStatus', 'Building the coupon…');
   const P = currentParams();
-  submit({ kind: 'coupon', P: { mount: P.mount, fit: P.fit, boltHole: P.boltHole, magnets: S.d.gfMag }, name: 'coupon' }, msg => {
+  submit({ kind: 'coupon', P: { mount: P.mount, fit: P.fit, magnets: S.d.gfMag, skadisStyle: S.d.skadisStyle }, name: 'coupon' }, msg => {
     if (!msg.ok) { status('dlStatus', 'Could not build the coupon: ' + msg.error, 'err'); return; }
     saveFile(`fit-test-${S.d.mount}-fit${S.d.fit >= 0 ? '+' : ''}${fmt(S.d.fit, 2)}.stl`, msg.stl, 'model/stl', 'dlStatus');
   });
@@ -1126,6 +1152,11 @@ function glInit() {
       float oct=max(max(a.x,a.y),(a.x+a.y)*0.70711); vec2 g2=mod(q,25.0)-12.5; float r2=length(g2);
       vec3 c=uCol; float rim=smoothstep(11.7,12.4,oct); if(oct<11.7) c=uHole; else c=mix(uCol*0.86,uCol,rim);
       float al=uA; if(oct<11.7||r2<3.75){ c=uHole; al=uA*0.3; } gl_FragColor=vec4(c,al); }`;
+  // IKEA SKÅDIS: vertical 5 x 15 mm slots on a 40 mm grid plus the same grid shifted 20 mm across and down
+  const FS_SKADIS = `precision ${hp} float; varying vec3 vN; varying vec3 vW; uniform vec3 uCol; uniform vec3 uHole; uniform vec2 uO; uniform float uA;
+    float slot(vec2 q){ vec2 g=mod(q+20.0,40.0)-20.0; g.y=max(abs(g.y)-5.0,0.0); return length(g); }
+    void main(){ vec2 q=vec2(vW.x,vW.z)-uO; float d=min(slot(q),slot(q-vec2(20.0,20.0)));
+      vec3 c=uCol; float al=uA; if(d<2.5){ c=uHole; al=uA*0.3; } else if(d<3.3) c=uCol*0.86; gl_FragColor=vec4(c,al); }`;
   const FS_BED = `precision ${hp} float; varying vec3 vN; varying vec3 vW; uniform vec3 uCol; uniform vec3 uHole; uniform vec2 uO; uniform float uA;
     void main(){ float s=uO.x>0.0?uO.x:10.0; float S5=uO.x>0.0?uO.x:50.0; vec2 q=vW.xy-vec2(uO.y);
       vec2 g=abs(mod(q+s*0.5,s)-s*0.5); float line=min(g.x,g.y); vec2 g5=abs(mod(q+S5*0.5,S5)-S5*0.5); float l5=min(g5.x,g5.y);
@@ -1141,7 +1172,7 @@ function glInit() {
     if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
     return { p, aP: gl.getAttribLocation(p, 'aP'), aN: gl.getAttribLocation(p, 'aN'), uM: gl.getUniformLocation(p, 'uM'), uCol: gl.getUniformLocation(p, 'uCol'), uEye: gl.getUniformLocation(p, 'uEye'), uHole: gl.getUniformLocation(p, 'uHole'), uO: gl.getUniformLocation(p, 'uO'), uA: gl.getUniformLocation(p, 'uA') };
   };
-  try { G.progs.mesh = mk(FS_MESH); G.progs.board = mk(FS_BOARD); G.progs.bed = mk(FS_BED); }
+  try { G.progs.mesh = mk(FS_MESH); G.progs.board = mk(FS_BOARD); G.progs.bed = mk(FS_BED); G.progs.skadis = mk(FS_SKADIS); }
   catch (e) { console.error('3D preview unavailable:', e && e.message); G.gl = null; return false; }
   return true;
 }
@@ -1185,12 +1216,13 @@ function glSetMesh(msg) {
   const m = (msg.layout && msg.layout.marks && msg.layout.marks[0]) || null;
   if (m) {
     if (m.type === 'slot') o = [m.x, m.stopZ];
-    else if (m.type === 'bolt') o = [m.x, m.z];
+    else if (m.type === 'snap') o = [m.x, m.z];
     else if (m.type === 'rail') o = [12.5, m.z];
-    else if (m.type === 'hook' || m.type === 'stub') o = [m.x - 12.5, m.z - 12.5];
+    else if (m.type === 'skadis') o = [m.x, m.z];
   }
+  const skadis = !!(m && m.type === 'skadis');
   const keepCam = !!G.mesh && G.mesh.mode === S.d.mode;
-  G.mesh = { world, print, board, bed, origin: o, mode: S.d.mode, gridfinity: isGF };
+  G.mesh = { world, print, board, bed, origin: o, mode: S.d.mode, gridfinity: isGF, skadis };
   if (!keepCam) glFit();
 }
 function glFit() {
@@ -1256,7 +1288,7 @@ function glRender() {
       draw(G.progs.bed, G.mesh.board, dark ? [0.2, 0.22, 0.25] : [0.7, 0.72, 0.74], p => { gl.uniform3fv(p.uHole, dark ? [0.05, 0.06, 0.07] : [0.3, 0.32, 0.34]); gl.uniform2fv(p.uO, [42, -0.25]); gl.uniform1f(p.uA, below ? 0.2 : 0.6); });
     } else {
       const behind = eye[1] > 0; // the holder sticks out toward −y; the viewer is behind the board
-      draw(G.progs.board, G.mesh.board, dark ? [0.3, 0.33, 0.36] : [0.66, 0.69, 0.71], p => { gl.uniform3fv(p.uHole, dark ? [0.08, 0.09, 0.1] : [0.22, 0.24, 0.26]); gl.uniform2fv(p.uO, G.mesh.origin); gl.uniform1f(p.uA, behind ? 0.2 : 0.45); });
+      draw(G.mesh.skadis ? G.progs.skadis : G.progs.board, G.mesh.board, G.mesh.skadis ? (dark ? [0.34, 0.33, 0.3] : [0.86, 0.84, 0.8]) : (dark ? [0.3, 0.33, 0.36] : [0.66, 0.69, 0.71]), p => { gl.uniform3fv(p.uHole, dark ? [0.08, 0.09, 0.1] : [0.22, 0.24, 0.26]); gl.uniform2fv(p.uO, G.mesh.origin); gl.uniform1f(p.uA, behind ? 0.2 : 0.45); });
     }
     gl.depthMask(true); gl.disable(gl.BLEND);
   }
@@ -1363,7 +1395,17 @@ function drawLayout() {
       else { c.beginPath(); c.arc(q[0], q[1] - 4, 4, 0, 7); c.fill(); }
     } else {
       if (m.type === 'slot') { const a = P(m.x - m.w / 2, m.z1), b = P(m.x + m.w / 2, m.z0); c.globalAlpha = 0.25; c.fillRect(a[0], a[1], b[0] - a[0], b[1] - a[1]); c.globalAlpha = 1; const s = P(m.x, m.stopZ); c.beginPath(); c.arc(s[0], s[1], 3.5, 0, 7); c.fill(); }
-      else if (m.type === 'bolt') { const s = P(m.x, m.z); c.lineWidth = 2; c.beginPath(); c.arc(s[0], s[1], m.r * k, 0, 7); c.stroke(); }
+      else if (m.type === 'snap') {
+        const T8 = Math.tan(Math.PI / 8), r = m.r, s = r * T8;
+        const pts = [[s, -r], [r, -s], [r, s], [s, r], [-s, r], [-r, s], [-r, -s], [-s, -r]];
+        c.lineWidth = 2; c.beginPath(); pts.forEach((p, i) => { const q = P(m.x + p[0], m.z + p[1]); i ? c.lineTo(q[0], q[1]) : c.moveTo(q[0], q[1]); }); c.closePath(); c.stroke();
+      } else if (m.type === 'skadis' || m.type === 'skadisStub') {
+        // the board's 5 x 15 mm slot the part goes into
+        const a = P(m.x - 2.5, m.z + 7.5), b = P(m.x + 2.5, m.z - 7.5), rr = 2.5 * k;
+        c.lineWidth = m.type === 'skadis' ? 2 : 1.2; c.beginPath();
+        if (c.roundRect) c.roundRect(a[0], a[1], b[0] - a[0], b[1] - a[1], rr); else c.rect(a[0], a[1], b[0] - a[0], b[1] - a[1]);
+        c.stroke();
+      }
       else if (m.type === 'rail') { const a = P(0, m.z + m.h / 2), b = P(L.W, m.z - m.h / 2); c.globalAlpha = 0.25; c.fillRect(a[0], a[1], b[0] - a[0], b[1] - a[1]); c.globalAlpha = 1; }
     }
   }
