@@ -1121,15 +1121,15 @@ function glInit() {
       float d=max(dot(n,l1),0.0)*0.62+max(dot(n,l2),0.0)*0.22+0.24;
       vec3 h=normalize(l1+v); float sp=pow(max(dot(n,h),0.0),48.0)*0.22;
       gl_FragColor=vec4(uCol*d+vec3(sp),1.0); }`;
-  const FS_BOARD = `precision ${hp} float; varying vec3 vN; varying vec3 vW; uniform vec3 uCol; uniform vec3 uHole; uniform vec2 uO;
+  const FS_BOARD = `precision ${hp} float; varying vec3 vN; varying vec3 vW; uniform vec3 uCol; uniform vec3 uHole; uniform vec2 uO; uniform float uA;
     void main(){ vec2 q=vec2(vW.x,vW.z)-uO; vec2 g=mod(q+12.5,25.0)-12.5; vec2 a=abs(g);
       float oct=max(max(a.x,a.y),(a.x+a.y)*0.70711); vec2 g2=mod(q,25.0)-12.5; float r2=length(g2);
       vec3 c=uCol; float rim=smoothstep(11.7,12.4,oct); if(oct<11.7) c=uHole; else c=mix(uCol*0.86,uCol,rim);
-      if(r2<3.75) c=uHole; gl_FragColor=vec4(c,0.9); }`;
-  const FS_BED = `precision ${hp} float; varying vec3 vN; varying vec3 vW; uniform vec3 uCol; uniform vec3 uHole; uniform vec2 uO;
+      float a=uA; if(oct<11.7||r2<3.75){ c=uHole; a=uA*0.3; } gl_FragColor=vec4(c,a); }`;
+  const FS_BED = `precision ${hp} float; varying vec3 vN; varying vec3 vW; uniform vec3 uCol; uniform vec3 uHole; uniform vec2 uO; uniform float uA;
     void main(){ float s=uO.x>0.0?uO.x:10.0; float S5=uO.x>0.0?uO.x:50.0; vec2 q=vW.xy-vec2(uO.y);
       vec2 g=abs(mod(q+s*0.5,s)-s*0.5); float line=min(g.x,g.y); vec2 g5=abs(mod(q+S5*0.5,S5)-S5*0.5); float l5=min(g5.x,g5.y);
-      vec3 c=uCol; if(line<0.35) c=mix(uCol,uHole,0.35); if(l5<0.5) c=mix(uCol,uHole,0.6); gl_FragColor=vec4(c,1.0); }`;
+      vec3 c=uCol; if(line<0.35) c=mix(uCol,uHole,0.35); if(l5<0.5) c=mix(uCol,uHole,0.6); float a=uA; if(line<0.35) a=min(1.0,uA+0.25); gl_FragColor=vec4(c,a); }`;
   const mk = (fs) => {
     const p = gl.createProgram();
     for (const [type, src] of [[gl.VERTEX_SHADER, VS], [gl.FRAGMENT_SHADER, fs]]) {
@@ -1139,7 +1139,7 @@ function glInit() {
     }
     gl.linkProgram(p);
     if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
-    return { p, aP: gl.getAttribLocation(p, 'aP'), aN: gl.getAttribLocation(p, 'aN'), uM: gl.getUniformLocation(p, 'uM'), uCol: gl.getUniformLocation(p, 'uCol'), uEye: gl.getUniformLocation(p, 'uEye'), uHole: gl.getUniformLocation(p, 'uHole'), uO: gl.getUniformLocation(p, 'uO') };
+    return { p, aP: gl.getAttribLocation(p, 'aP'), aN: gl.getAttribLocation(p, 'aN'), uM: gl.getUniformLocation(p, 'uM'), uCol: gl.getUniformLocation(p, 'uCol'), uEye: gl.getUniformLocation(p, 'uEye'), uHole: gl.getUniformLocation(p, 'uHole'), uO: gl.getUniformLocation(p, 'uO'), uA: gl.getUniformLocation(p, 'uA') };
   };
   try { G.progs.mesh = mk(FS_MESH); G.progs.board = mk(FS_BOARD); G.progs.bed = mk(FS_BED); }
   catch (e) { G.gl = null; return false; }
@@ -1237,6 +1237,7 @@ function glRender() {
     gl.uniformMatrix4fv(prog.uM, false, M);
     if (prog.uCol) gl.uniform3fv(prog.uCol, col);
     if (prog.uEye) gl.uniform3fv(prog.uEye, eye);
+    if (prog.uA) gl.uniform1f(prog.uA, 1.0);
     if (extra) extra(prog);
     gl.bindBuffer(gl.ARRAY_BUFFER, buf.bp); gl.enableVertexAttribArray(prog.aP); gl.vertexAttribPointer(prog.aP, 3, gl.FLOAT, false, 0, 0);
     if (prog.aN >= 0) { gl.bindBuffer(gl.ARRAY_BUFFER, buf.bn); gl.enableVertexAttribArray(prog.aN); gl.vertexAttribPointer(prog.aN, 3, gl.FLOAT, false, 0, 0); }
@@ -1246,15 +1247,17 @@ function glRender() {
     draw(G.progs.bed, G.mesh.bed, dark ? [0.16, 0.18, 0.2] : [0.78, 0.8, 0.8], p => { gl.uniform3fv(p.uHole, dark ? [0.4, 0.44, 0.48] : [0.5, 0.53, 0.55]); gl.uniform2fv(p.uO, [0, 0]); });
     draw(G.progs.mesh, G.mesh.print, accent);
   } else {
-    if (G.mesh.gridfinity) {
-      // a Gridfinity baseplate grid under the bin (cell lines on the 42 mm pitch)
-      draw(G.progs.bed, G.mesh.board, dark ? [0.2, 0.22, 0.25] : [0.7, 0.72, 0.74], p => { gl.uniform3fv(p.uHole, dark ? [0.05, 0.06, 0.07] : [0.3, 0.32, 0.34]); gl.uniform2fv(p.uO, [42, -0.25]); });
-      draw(G.progs.mesh, G.mesh.world, accent);
-      return;
-    }
+    // the board (or baseplate) is see-through, and more so from behind/below, so the back of the part shows
     draw(G.progs.mesh, G.mesh.world, accent);
     gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
-    draw(G.progs.board, G.mesh.board, dark ? [0.3, 0.33, 0.36] : [0.66, 0.69, 0.71], p => { gl.uniform3fv(p.uHole, dark ? [0.08, 0.09, 0.1] : [0.22, 0.24, 0.26]); gl.uniform2fv(p.uO, G.mesh.origin); });
+    if (G.mesh.gridfinity) {
+      // a Gridfinity baseplate grid under the bin (cell lines on the 42 mm pitch)
+      const below = eye[2] < 0;
+      draw(G.progs.bed, G.mesh.board, dark ? [0.2, 0.22, 0.25] : [0.7, 0.72, 0.74], p => { gl.uniform3fv(p.uHole, dark ? [0.05, 0.06, 0.07] : [0.3, 0.32, 0.34]); gl.uniform2fv(p.uO, [42, -0.25]); gl.uniform1f(p.uA, below ? 0.2 : 0.6); });
+    } else {
+      const behind = eye[1] > 0; // the holder sticks out toward −y; the viewer is behind the board
+      draw(G.progs.board, G.mesh.board, dark ? [0.3, 0.33, 0.36] : [0.66, 0.69, 0.71], p => { gl.uniform3fv(p.uHole, dark ? [0.08, 0.09, 0.1] : [0.22, 0.24, 0.26]); gl.uniform2fv(p.uO, G.mesh.origin); gl.uniform1f(p.uA, behind ? 0.2 : 0.45); });
+    }
     gl.depthMask(true); gl.disable(gl.BLEND);
   }
 }
