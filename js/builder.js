@@ -139,6 +139,27 @@ function regionsBBox(regions) {
 function shiftRegions(regions, dx, dy) {
   return regions.map(r => ({ outer: r.outer.map(p => [p[0] + dx, p[1] + dy]), holes: r.holes.map(h => h.map(p => [p[0] + dx, p[1] + dy])) }));
 }
+// finger notches: each snaps to the nearest pocket edge; all are merged with the pocket in 2D.
+// P.notches = [{ at: [u, v] | null, diameter }] in the outline frame; P.notch (single) is still accepted.
+function notchList(P) {
+  if (Array.isArray(P.notches)) return P.notches.filter(n => n && n.diameter > 0).slice(0, 12);
+  if (P.notch && P.notch.enabled) return [{ at: P.notch.at || null, diameter: P.notch.diameter }];
+  return [];
+}
+function placeNotches(P, pocket, sx, sy) {
+  const out = [];
+  for (const n of notchList(P)) {
+    const r = n.diameter / 2;
+    let c;
+    if (n.at) c = nearestOnRegions(pocket, [n.at[0] + sx, n.at[1] + sy]);
+    else { let best = null; for (const reg of pocket) for (const p of reg.outer) if (!best || p[1] < best[1]) best = p; c = best; }
+    out.push({ x: c[0], y: c[1], r, u: c[0] - sx, v: c[1] - sy });
+  }
+  const cutRegions = out.length ? shiftRegions(KK.offsetRings([P.outline], P.clearance, { circles: out.map(n => ({ x: n.u, y: n.v, r: n.r })) }).regions, sx, sy) : pocket;
+  return { notches: out, cutRegions };
+}
+const overlapsNotches = (ns, pad, x0, y0, x1, y1) => ns.some(n => circleRectOverlap(n.x, n.y, n.r + pad, x0, y0, x1, y1));
+
 function nearestOnRegions(regions, pt) {
   let best = null, bd = Infinity;
   for (const r of regions) {
@@ -224,17 +245,12 @@ function buildGridfinity(P, wall, floor, label, warnings) {
   const sx = (W - (pb0.x1 - pb0.x0)) / 2 - pb0.x0;
   const sy = (D - (pb0.y1 - pb0.y0) + frontMargin) / 2 - pb0.y0;
   let pocket = shiftRegions(pk.regions, sx, sy);
-  // finger notch merged with the pocket
-  let notch = null, cutRegions = pocket;
-  if (P.notch && P.notch.enabled) {
-    const r = P.notch.diameter / 2;
-    let c;
-    if (P.notch.at) c = nearestOnRegions(pocket, [P.notch.at[0] + sx, P.notch.at[1] + sy]);
-    else { let best = null; for (const reg of pocket) for (const p of reg.outer) if (!best || p[1] < best[1]) best = p; c = best; }
-    notch = { x: c[0], y: c[1], r, u: c[0] - sx, v: c[1] - sy };
-    cutRegions = shiftRegions(KK.offsetRings([P.outline], P.clearance, { circles: [{ x: notch.u, y: notch.v, r }] }).regions, sx, sy);
+  // finger notches merged with the pocket
+  const { notches, cutRegions } = placeNotches(P, pocket, sx, sy);
+  const notch = notches[0] || null;
+  {
     const inner = lipIn + wallT;
-    if (notch.x - r < inner || notch.x + r > W - inner || notch.y - r < inner || notch.y + r > D - inner) warnings.push('The finger notch reaches the bin wall' + (lipOn ? ' and stacking lip' : '') + '. Move it or make it smaller to keep the wall closed.');
+    if (notches.some(n => n.x - n.r < inner || n.x + n.r > W - inner || n.y - n.r < inner || n.y + n.r > D - inner)) warnings.push((notches.length > 1 ? 'A finger notch' : 'The finger notch') + ' reaches the bin wall' + (lipOn ? ' and stacking lip' : '') + '. Move it or make it smaller to keep the wall closed.');
   }
   // top part: body + stacking lip; the pocket and label are cut from this alone
   let top = KK.prism([{ outer: KK.roundRectRing(0, 0, W, D, GF.r, null, 8), holes: [] }], GF.base, H, KK.AX.z);
@@ -269,7 +285,7 @@ function buildGridfinity(P, wall, floor, label, warnings) {
     else if (y1 > pocketFront - 0.8) warnings.push('There is no room for the label in front of the pocket, so it was left off.');
     else {
       labelBox = { x0: W / 2 - label.width / 2, x1: W / 2 + label.width / 2, y0, y1, xc: W / 2, yc };
-      if (notch && circleRectOverlap(notch.x, notch.y, notch.r + 1, labelBox.x0, y0, labelBox.x1, y1)) { labelBox = null; warnings.push('The label would overlap the finger notch, so it was left off. Move the notch.'); }
+      if (overlapsNotches(notches, 1, labelBox.x0, y0, labelBox.x1, y1)) { labelBox = null; warnings.push('The label would overlap a finger notch, so it was left off. Move the notch.'); }
       else cuts.push(KK.prism(shiftRegions(label.regions, W / 2, yc), H - (P.labelDepth || 0.6), H + GF.lip.height + 1, KK.AX.z));
     }
   }
@@ -280,7 +296,7 @@ function buildGridfinity(P, wall, floor, label, warnings) {
   const layout = {
     view: 'top', W, H: D, x0: 0, y0: 0, x1: W, y1: D, sx, sy, grid: GF.cell,
     footprint: KK.roundRectRing(0, 0, W, D, GF.r, null, 8), back: null,
-    pocket, notch, labelBox, marks: [], cells: { nx, ny },
+    pocket, notch, notches, labelBox, marks: [], cells: { nx, ny },
   };
   const dims = { width: W, height: D, depth: H + (lipOn ? GF.lip.height : 0), units: u, gridW: nx, gridH: ny, gridfinity: true, backThickness: 0 };
   return { solid, layout, dims, warnings, printRotate: 'none' };
@@ -499,22 +515,9 @@ function buildHorizontal(P, tb, wall, floor, fit, label, warnings) {
   const yFront = pocketFrontY - frontMargin;
   const D = -yFront;
 
-  // finger notch: centred on the pocket edge, merged with the pocket in 2D
-  let notch = null;
-  let cutRegions = pocket;
-  if (P.notch && P.notch.enabled) {
-    const r = P.notch.diameter / 2;
-    let c;
-    if (P.notch.at) c = nearestOnRegions(pocket, [P.notch.at[0] + sx, P.notch.at[1] + sy]);
-    else { // front-most pocket point
-      let best = null;
-      for (const reg of pocket) for (const p of reg.outer) if (!best || p[1] < best[1]) best = p;
-      c = best;
-    }
-    notch = { x: c[0], y: c[1], r, u: c[0] - sx, v: c[1] - sy };
-    const merged = KK.offsetRings([P.outline], P.clearance, { circles: [{ x: notch.u, y: notch.v, r }] });
-    cutRegions = shiftRegions(merged.regions, sx, sy);
-  }
+  // finger notches: centred on the pocket edge, merged with the pocket in 2D
+  const { notches, cutRegions } = placeNotches(P, pocket, sx, sy);
+  const notch = notches[0] || null;
   // back plate height
   let need = Math.max(T, GRID);
   const kind = MOUNTS[P.mount].kind;
@@ -536,14 +539,17 @@ function buildHorizontal(P, tb, wall, floor, fit, label, warnings) {
     const tw = label.width, th = label.height;
     const y0 = yFront + 2, y1 = y0 + th, yc = (y0 + y1) / 2;
     const cands = [W / 2];
-    if (notch) {
-      const leftC = (wall + notch.x - notch.r - 2) / 2, rightC = (notch.x + notch.r + 2 + W - wall) / 2;
-      cands.push(leftC, rightC);
-    }
+    // free spans between notches along x, widest first
+    const iv = notches.map(n => [n.x - n.r - 2, n.x + n.r + 2]).sort((p, q) => p[0] - q[0]);
+    let x = wall; const gaps = [];
+    for (const [a, b] of iv) { if (a > x) gaps.push([x, a]); x = Math.max(x, b); }
+    if (W - wall > x) gaps.push([x, W - wall]);
+    gaps.sort((p, q) => (q[1] - q[0]) - (p[1] - p[0]));
+    for (const [a, b] of gaps) cands.push((a + b) / 2);
     for (const xc of cands) {
       const x0 = xc - tw / 2, x1 = xc + tw / 2;
       if (x0 < wall || x1 > W - wall) continue;
-      if (notch && circleRectOverlap(notch.x, notch.y, notch.r + 1, x0, y0, x1, y1)) continue;
+      if (overlapsNotches(notches, 1, x0, y0, x1, y1)) continue;
       labelBox = { x0, y0, x1, y1, xc, yc };
       break;
     }
@@ -553,14 +559,15 @@ function buildHorizontal(P, tb, wall, floor, fit, label, warnings) {
   for (const c of mf.cuts) cuts.push(c);
   solid = KK.subtract(solid, KK.unionAll(cuts));
 
-  if (notch && notch.y - notch.r < yFront) warnings.push('The finger notch cuts through the front wall of the tray (an open finger slot).');
+  if (notches.some(n => n.y - n.r < yFront)) warnings.push((notches.length > 1 ? 'A finger notch' : 'The finger notch') + ' cuts through the front wall of the tray (an open finger slot).');
+  if (notches.some(n => n.y + n.r > -tb)) warnings.push('A finger notch cuts into the back plate. Move it toward the front or make it smaller.');
   if (depth < 0.5 * P.thickness) warnings.push('Pocket depth is less than half the tool thickness, so the tool may slide out.');
 
   const layout = {
     view: 'top', W, H: D + tb, x0: 0, y0: yFront, x1: W, y1: 0, sx, sy,
     footprint: KK.roundRectRing(0, yFront, W, yBack, 3, [true, true, false, false]),
     back: KK.rectRing(0, -tb, W, 0),
-    pocket, notch, labelBox, marks: mf.marks,
+    pocket, notch, notches, labelBox, marks: mf.marks,
   };
   const dims = { width: W, height: Hb, depth: D, trayHeight: T, backThickness: tb, gridW: W / GRID, gridH: Hb / GRID };
   return { solid, layout, dims, warnings, printRotate: 'none' };

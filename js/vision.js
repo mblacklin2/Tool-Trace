@@ -589,19 +589,29 @@ function matPDF(key) {
       }
     }
   }
-  // 100 mm check bar in the middle of the bottom edge
-  const bx = (spec.w - 100) / 2, by = spec.h - MARK.inset;
-  s += `0.6 w ${pt(bx).toFixed(3)} ${Y(by).toFixed(3)} m ${pt(bx + 100).toFixed(3)} ${Y(by).toFixed(3)} l S\n`;
-  for (let k = 0; k <= 10; k++) {
-    const x = bx + k * 10, len = k % 5 === 0 ? 3 : 1.6;
-    s += `0.4 w ${pt(x).toFixed(3)} ${Y(by).toFixed(3)} m ${pt(x).toFixed(3)} ${Y(by - len).toFixed(3)} l S\n`;
-  }
+  // dual check scale in the middle of the bottom edge: 100 mm above the line, 4 in below it
+  const IN = 25.4, bx = (spec.w - 4 * IN) / 2, by = spec.h - MARK.inset;
   const txt = (x, y, size, str) => `BT /F1 ${size} Tf ${pt(x).toFixed(3)} ${Y(y).toFixed(3)} Td (${str.replace(/[()\\]/g, m => '\\' + m)}) Tj ET\n`;
-  s += txt(bx + 36, by + 4.2, 7, 'this bar must measure 100 mm');
+  const ctxt = (x, y, size, str) => txt(x - str.length * size * 0.0975, y, size, str); // roughly centred (Helvetica digits are 0.556 em)
+  const tick = (x, y0, y1, w) => `${w} w ${pt(x).toFixed(3)} ${Y(y0).toFixed(3)} m ${pt(x).toFixed(3)} ${Y(y1).toFixed(3)} l S\n`;
+  s += `0.6 w ${pt(bx).toFixed(3)} ${Y(by).toFixed(3)} m ${pt(bx + 4 * IN).toFixed(3)} ${Y(by).toFixed(3)} l S\n`;
+  for (let k = 0; k <= 20; k++) { // metric: every 5 mm, longer at 10 and 50
+    const x = bx + k * 5, len = k % 10 === 0 ? 3 : k % 2 === 0 ? 2 : 1.1;
+    s += tick(x, by, by - len, 0.35);
+  }
+  for (const v of [0, 50, 100]) s += ctxt(bx + v, by - 3.9, 5, String(v));
+  s += txt(bx + 100 + 2, by - 0.9, 5, 'mm');
+  for (let k = 0; k <= 32; k++) { // imperial: every 1/8 in, longer at 1/4, 1/2 and whole inches
+    const x = bx + k * IN / 8, len = k % 8 === 0 ? 3 : k % 4 === 0 ? 2 : k % 2 === 0 ? 1.4 : 0.8;
+    s += tick(x, by, by + len, 0.35);
+  }
+  for (let v = 0; v <= 4; v++) s += ctxt(bx + v * IN, by + 5.6, 5, String(v));
+  s += txt(bx + 4 * IN + 2, by + 2.6, 5, 'in');
   const tx = TGm.layout(key).tags[1].cx + TGm.SIZE / 2 + 4;
   s += txt(tx, 11.6, 7.5, `Tool-Trace calibration mat v2 - ${spec.name}`);
-  s += txt(tx, 15.2, 6.5, 'Print at 100% / Actual size (not "fit to page").');
-  s += txt(tx, 18.6, 6.5, `Lay the tool flat inside the tags. Marker centres ${c.dx.toFixed(1)} x ${c.dy.toFixed(1)} mm.`);
+  s += txt(tx, 15.2, 6.5, 'Print at 100% / Actual size (not "fit to page"). Lay the tool flat inside the tags.');
+  s += txt(tx, 18.6, 6.5, `Marker centres ${c.dx.toFixed(1)} x ${c.dy.toFixed(1)} mm (${(c.dx / IN).toFixed(3)} x ${(c.dy / IN).toFixed(3)} in).`);
+  s += txt(tx, 22.0, 6.5, 'Check the print: the scale at the bottom must measure exactly 100 mm and 4 in.');
   const objs = [];
   objs.push('<< /Type /Catalog /Pages 2 0 R >>');
   objs.push('<< /Type /Pages /Kids [3 0 R] /Count 1 >>');

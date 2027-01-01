@@ -13,7 +13,7 @@
 </head>
 <body>
 <header class="top">
-  <div class="brand">
+  <a class="brand" href="./" id="brandHome" title="Start over: clear everything and go back to step 1">
     <svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true">
       <rect x="1" y="1" width="32" height="32" rx="6" fill="var(--ink)"/>
       <g fill="var(--panel)">
@@ -25,13 +25,20 @@
       <h1>Tool-Trace</h1>
       <p>Photo of a tool in, printable Multiboard holder STL out</p>
     </div>
-  </div>
+  </a>
   <nav class="rail" aria-label="Steps">
     <button id="st1" data-step="1"><span class="n">1</span><span class="lbl">Photo</span></button>
     <button id="st2" data-step="2"><span class="n">2</span><span class="lbl">Scale</span></button>
     <button id="st3" data-step="3"><span class="n">3</span><span class="lbl">Outline</span></button>
     <button id="st4" data-step="4"><span class="n">4</span><span class="lbl">Holder &amp; STL</span></button>
   </nav>
+  <div class="hdr-actions">
+    <label class="btn sm file" title="Open a design you saved earlier (.tooltrace file)">Open design
+      <input type="file" id="designIn" accept=".tooltrace,application/json">
+    </label>
+    <button class="btn sm" id="btnSaveDesign" type="button" disabled title="Save this design as a .tooltrace file to edit later">Save design</button>
+    <button class="btn sm" id="btnReset" type="button" title="Clear everything and go back to step 1">Start over</button>
+  </div>
 </header>
 
 <main>
@@ -66,6 +73,11 @@
         </label>
         <button class="btn" id="btnSample">Load example</button>
       </div>
+      <div class="row">
+        <label class="btn file" for="designIn2">Open a saved design (.tooltrace)
+          <input type="file" id="designIn2" accept=".tooltrace,application/json">
+        </label>
+      </div>
       <p class="hint">You can also drop an image anywhere on the workspace. Photos are processed in your browser and never uploaded.</p>
       <div class="group">
         <h3>Best results</h3>
@@ -81,7 +93,7 @@
           <a class="btn" href="assets/calibration-mat-letter.pdf" download>US Letter PDF</a>
           <a class="btn" href="assets/calibration-mat-a4.pdf" download>A4 PDF</a>
         </div>
-        <p class="hint">Black and white only. Print at “Actual size” (not “Fit to page”), then check the 100 mm bar at the bottom with a ruler.</p>
+        <p class="hint">Black and white only. Print at “Actual size” (not “Fit to page”), then check the scale at the bottom with a ruler: it must measure 100 mm and 4 in.</p>
         <p class="status" id="matStatus"></p>
       </div>
     </div>
@@ -105,14 +117,16 @@
           <button class="btn" id="btnDetect">Find the markers again</button>
         </div>
         <p class="status" id="detectStatus"></p>
-        <p class="hint">Drag the four orange crosshairs onto the centres of the black squares if any are off. Scroll or pinch to zoom.</p>
+        <p class="hint">The small ID tags (green = used) set the scale. If too few tags are found, drag the four orange crosshairs onto the centres of the black corner squares. Scroll or pinch to zoom.</p>
         <details>
-          <summary>The 100 mm bar didn't print at exactly 100 mm</summary>
-          <p class="hint">Measure the distances between marker centres on your print and enter them here. Leave blank to use the nominal values.</p>
+          <summary>The scale didn't print at exactly 100 mm / 4 in</summary>
+          <p class="hint">Measure the distances between marker centres on your print and enter them here, in millimetres or inches. Leave blank to use the nominal values.</p>
           <div class="field" style="margin-top:8px">
-            <label for="measDx">Across (short side), mm</label><span></span>
+            <label for="measUnit">Units</label><span></span>
+            <select id="measUnit" class="full"><option value="mm">Millimetres (mm)</option><option value="in">Inches (in)</option></select>
+            <label for="measDx">Across (short side)</label><span></span>
             <input type="number" id="measDx" class="full" step="0.1" min="50" max="400" placeholder="185.9">
-            <label for="measDy">Down (long side), mm</label><span></span>
+            <label for="measDy">Down (long side)</label><span></span>
             <input type="number" id="measDy" class="full" step="0.1" min="50" max="400" placeholder="249.4">
           </div>
         </details>
@@ -126,10 +140,14 @@
             <option value="53.98">Credit card, short edge (53.98 mm)</option>
             <option value="24.26">US quarter, diameter (24.26 mm)</option>
             <option value="100">Ruler, 100 mm</option>
+            <option value="101.6">Ruler, 4 in (101.6 mm)</option>
+            <option value="152.4">Ruler, 6 in (152.4 mm)</option>
             <option value="custom">Something else (enter length)</option>
           </select>
-          <label for="refLen">Length, mm</label><span></span>
-          <input type="number" id="refLen" class="full" step="0.01" min="1" value="85.6">
+          <label for="refUnit">Units</label><span></span>
+          <select id="refUnit" class="full"><option value="mm">Millimetres (mm)</option><option value="in">Inches (in)</option></select>
+          <label for="refLen" id="refLenLabel">Length, mm</label><span></span>
+          <input type="number" id="refLen" class="full" step="0.01" min="0.01" value="85.6">
         </div>
       </div>
       <div class="row"><button class="btn primary" id="btnApplyScale">Trace the tool</button></div>
@@ -293,13 +311,13 @@
         <label class="toggle" id="gridRow"><span>Snap size to the 25 mm grid</span><input type="checkbox" id="grid"></label>
       </div>
       <div class="group" id="notchGroup">
-        <h3>Finger notch</h3>
-        <label class="toggle"><span>Add a finger notch</span><input type="checkbox" id="notchOn"></label>
-        <div class="field">
-          <label for="notchD">Notch diameter</label><span class="val" id="notchDV"></span>
-          <input type="range" id="notchD" min="12" max="40" step="1">
+        <h3>Finger notches</h3>
+        <label class="toggle"><span>Cut finger notches</span><input type="checkbox" id="notchOn"></label>
+        <div id="notchRows">
+          <div class="notchlist" id="notchList"></div>
+          <div class="row"><button class="btn" id="btnAddNotch" type="button">Add a notch</button></div>
+          <p class="hint">Each notch snaps to the pocket edge. In the Layout view, drag a notch to move it, double-click the pocket edge to add one, or select one and press Delete. Diameters are in mm.</p>
         </div>
-        <p class="hint">Open the Layout view and click the pocket edge to move the notch.</p>
       </div>
       <div class="group" id="barGroup">
         <h3>Retainer bar</h3>
@@ -331,6 +349,10 @@
           <button class="btn primary" id="dlHolder">Download holder STL</button>
           <button class="btn" id="dlCoupon">Fit-test coupon STL</button>
         </div>
+        <div class="row">
+          <button class="btn dark" id="dlDesign" type="button">Save design (.tooltrace)</button>
+        </div>
+        <p class="hint">A design file keeps the photo, scale, outline, notches and every setting, so you can open it later and keep editing. It includes your photo.</p>
         <p class="status" id="dlStatus"></p>
         <p class="hint" id="dlHint"></p>
       </div>
@@ -341,6 +363,16 @@
     </div>
   </aside>
 </main>
+<dialog id="resetDlg" class="dlg" aria-labelledby="resetTitle">
+  <h2 id="resetTitle">Start over?</h2>
+  <p>This clears the photo, outline and holder settings and goes back to step 1.</p>
+  <div class="row">
+    <button class="btn" id="dlgCancel" type="button">Cancel</button>
+    <button class="btn" id="dlgSave" type="button">Save design first</button>
+    <button class="btn primary" id="dlgReset" type="button">Start over</button>
+  </div>
+</dialog>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
 <footer class="foot">
   Tool-Trace runs entirely in your browser. Compatible with the <a href="https://multiboard.io">Multiboard</a> 25 mm grid system; not affiliated with Multiboard. Mount profiles: Multiconnect receiver as published by DavidD and QuackWorks; Multipoint uses the community “Multipoint Beta” profile, so print the fit-test coupon first. AI trace: <a href="https://huggingface.co/Xenova/slimsam-77-uniform">SlimSAM</a> via <a href="https://github.com/huggingface/transformers.js">Transformers.js</a>. <a href="NOTICE.md">Credits &amp; licences</a>.
 </footer>
@@ -349,6 +381,7 @@
 <script src="js/builder.js"></script>
 <script src="js/tags.js"></script>
 <script src="js/vision.js"></script>
+<script src="js/project.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

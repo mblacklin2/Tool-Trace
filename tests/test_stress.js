@@ -31,7 +31,7 @@ for (let c = 0; c < N; c++) {
     outline: blob(), mode, mount, thickness: 3 + rnd() * 40, clearance: 0.3 + rnd() * 1.7, wall: 1.6 + rnd() * 4, floor: 1 + rnd() * 3,
     pocketDepth: 3 + rnd() * 30, cradlePct: 0.2 + rnd() * 0.8, barPos: rnd(), barH: 6 + rnd() * 10, barT: 2 + rnd() * 3,
     grid: rnd() < 0.7, fit: -0.1 + rnd() * 0.4, boltHole: 22.8 + rnd() * 0.6,
-    notch: { enabled: mode === 'horizontal' && rnd() < 0.7, diameter: 15 + rnd() * 15, at: rnd() < 0.5 ? null : [40 + (rnd() - 0.5) * 100, -10 + (rnd() - 0.5) * 60] },
+    notches: mode === 'horizontal' && rnd() < 0.7 ? Array.from({ length: 1 + Math.floor(rnd() * 3) }, () => ({ diameter: 12 + rnd() * 20, at: rnd() < 0.3 ? null : [40 + (rnd() - 0.5) * 100, -10 + (rnd() - 0.5) * 60] })) : [],
     label, flatStyle, standoff: rnd() < 0.5 ? 0 : rnd() * 15, engrave: rnd() < 0.5, hookCount: 'auto', lipH: 3 + rnd() * 8, seatT: 4 + rnd() * 6, recess: rnd() * 4,
     gfLip: rnd() < 0.6, gfMagnets: rnd() < 0.5, gfUnits: 'auto',
   };

@@ -6,3 +6,6 @@ node_modules/
 tools/__pycache__/
 __pycache__/
 tests/case_*.json
+/*.stl
+/mat_*.pdf
+/t.zip

@@ -14,7 +14,7 @@ Holder types
 
 | Type | Description | Prints |
 |---|---|---|
-| Tray | shelf with a tool-shaped pocket, finger notch, label | upright |
+| Tray | shelf with a tool-shaped pocket, finger notches, label | upright |
 | Vertical | tool drops in from above; retainer bar across the front | on its back |
 | Flat on board – Hooks | 2–3 support hooks with front lips, 45° gussets, optional stand-off | upright |
 | Flat on board – Contour ledge | shelf following the bottom of the tool | upright |
@@ -24,6 +24,23 @@ Holder types
 Mounts: Multipoint slot (community beta profile), Multiconnect slot (published profile), Multipoint Rail channel (beta),
 Big Thread bolt holes, pegboard hooks (upright-printed holders only), or a Gridfinity bin instead of a board mount.
 A fit-test coupon STL is available for each (for Gridfinity: a 1×1×2 block to check the feet, magnets and lip).
+
+Finger notches (trays and Gridfinity bins): add up to eight, each with its own diameter. In the Layout view, drag a
+notch to move it, double-click the pocket edge to add one, or select one and press Delete. Notches snap to the pocket
+edge and stay attached to the tool when the outline is rotated.
+
+The calibration mat's bottom scale reads 100 mm above the line and 4 in below it. Measured marker distances and
+reference-line lengths can be typed in millimetres or inches.
+
+## Design files (.tooltrace)
+
+“Save design” downloads a `.tooltrace` file; “Open design” (or dropping the file on the workspace) restores it, ready
+to keep editing at step 4. The file is JSON (format `tool-trace-design`, version 1; layout documented in `js/project.js`):
+the original photo and the rectified photo as embedded JPEGs, the scale and trace settings, the outline in mm, the
+finger notches and every holder setting. Because it embeds the photo, expect a few MB. Opened files are validated:
+unknown keys are dropped and every value is type- and range-checked.
+
+“Start over” (or clicking the Tool-Trace logo) clears everything and returns to step 1, with an offer to save first.
 
 ## Run locally
 
@@ -49,6 +66,7 @@ js/kernel.js          geometry kernel: earcut, BSP CSG, raster offsets, marching
 js/builder.js         holder + mount geometry
 js/tags.js            calibration tag dictionary, mat layout, tag detector, least-squares homography + lens fit
 js/vision.js          mat detection, rectification, segmentation, edge refinement, mat PDF
+js/project.js         .tooltrace design file: pack and validate
 js/app.js             UI, image editor, WebGL preview
 js/geom-worker.js     geometry Web Worker
 js/sam-worker.js      AI segmentation module worker (SlimSAM via Transformers.js)
@@ -65,6 +83,7 @@ node tests/test_builder.js        # every holder type × mount, checks watertigh
 node tests/test_stress.js 7 120   # randomised outlines and parameters
 node tests/test_vision.js         # marker detection + scale on synthetic photos
 node tests/test_tags.js           # tag mat: detection, occlusion, perspective, lens distortion
+node tests/test_project.js        # .tooltrace design files, multiple finger notches
 node tests/test_trace_accuracy.js # edge accuracy with blur, noise and shadows
 ```
 

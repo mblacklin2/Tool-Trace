@@ -15,13 +15,14 @@ const S = {
   rot: 0,
   d: {
     mode: 'horizontal', mount: 'multipoint', thickness: 12, clearance: 0.8, wall: 3, floor: 2.4,
-    pdepth: null, cpct: 50, fit: 0, bolth: 23.0, grid: true, notchOn: true, notchD: 22, notchAt: null,
+    pdepth: null, cpct: 50, fit: 0, bolth: 23.0, grid: true, notchOn: true, notchD: 22, notches: [{ at: null, d: 22 }],
     barPos: 40, barH: 10, label: '', labelSize: 7,
     flatStyle: 'hooks', standoff: 0, hookCount: 'auto', lipH: 6, seatT: 6, recess: 2, engrave: true,
     gfUnits: 'auto', gfLip: true, gfMag: false,
   },
-  result: null, view: 'board',
+  result: null, view: 'board', notchSel: -1, gen: 0,
 };
+const DEF = JSON.parse(JSON.stringify({ d: S.d, tr: S.tr }));
 const MOUNT_UI = [
   { id: 'multipoint', name: 'Multipoint slot', tag: ['beta', 'beta profile'], desc: 'Slides down onto Multipoint pegs screwed into the board. Uses the community Multipoint profile, so print the fit-test coupon first.' },
   { id: 'multiconnect', name: 'Multiconnect slot', tag: ['exact', 'published profile'], desc: 'Slides down onto Multiconnect connectors in the board’s large holes. Uses the published Multiconnect receiver profile.' },
@@ -32,7 +33,7 @@ const MOUNT_UI = [
 ];
 
 /* -------------------------------------------------------------- utilities */
-function status(id, text, cls) { const e = $(id); e.textContent = text || ''; e.className = 'status' + (cls ? ' ' + cls : ''); }
+function status(id, text, cls) { const e = id && $(id); if (!e) return; e.textContent = text || ''; e.className = 'status' + (cls ? ' ' + cls : ''); }
 function busy(on, text) { $('busy').classList.toggle('on', !!on); if (text) $('busyText').textContent = text; }
 function later(fn) { return new Promise((res, rej) => setTimeout(() => { try { res(fn()); } catch (e) { rej(e); } }, 30)); }
 function cssVar(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
@@ -48,6 +49,10 @@ function imageDataToCanvas(img) {
   c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(img.data), img.width, img.height), 0, 0);
   return c;
 }
+// typed lengths may be in millimetres or inches; these return millimetres (NaN if blank)
+const unitK = id => $(id).value === 'in' ? 25.4 : 1;
+function mmOf(inputId, unitId) { const v = parseFloat($(inputId).value); return v > 0 ? v * unitK(unitId) : NaN; }
+function fmtLen(mm, unitId) { return unitK(unitId) === 1 ? fmt(mm, 2) + ' mm' : fmt(mm / 25.4, 3) + ' in'; }
 function slug(s) { return (s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40); }
 
 /* ------------------------------------------------------------- navigation */
@@ -65,7 +70,7 @@ function goStep(n) {
   $('imgCanvas').style.display = is3 ? 'none' : 'block';
   $('viewTabs').style.display = is3 ? 'block' : 'none';
   if (is3) setView(S.view); else { $('glCanvas').style.display = 'none'; $('layoutCanvas').style.display = 'none'; }
-  if (n === 2) { ivSetImage(S.srcCanvas); }
+  if (n === 2) { ivSetImage(S.srcCanvas); if (S.needDetect) { S.needDetect = false; setTimeout(autoDetect, 0); } }
   if (n === 3) { ivSetImage(S.workCanvas); renderOutlineSpec(); syncTraceUI(); }
   if (n === 1 && S.srcCanvas) ivSetImage(S.srcCanvas);
   if (n === 4) { syncDesignUI(); requestBuild(true); }
@@ -84,6 +89,7 @@ for (let i = 1; i <= 4; i++) $('st' + i).addEventListener('click', () => { if (c
 function updateStageChrome() {
   const hud = $('hud'), tools = $('stageTools'), help = $('stageHelp');
   hud.innerHTML = ''; tools.innerHTML = ''; help.innerHTML = '';
+  $('btnSaveDesign').disabled = !(S.outline && S.work);
   const chip = (t, cls) => { const s = document.createElement('span'); s.className = 'chip' + (cls ? ' ' + cls : ''); s.textContent = t; hud.appendChild(s); return s; };
   const tool = (t, fn, title) => { const b = document.createElement('button'); b.textContent = t; b.title = title || t; b.addEventListener('click', fn); tools.appendChild(b); };
   const helpText = t => { const s = document.createElement('span'); s.textContent = t; help.appendChild(s); };
@@ -93,7 +99,7 @@ function updateStageChrome() {
     tool('+', () => ivZoom(1.25), 'Zoom in'); tool('−', () => ivZoom(0.8), 'Zoom out');
   }
   if (S.step === 1 && !S.src) helpText('Choose or drop a photo to begin.');
-  if (S.step === 2) helpText(S.scaleMode === 'mat' ? 'Drag the crosshairs onto the centres of the four black squares.' : 'Drag the line ends across your reference object.');
+  if (S.step === 2) helpText(S.scaleMode === 'mat' ? 'Green boxes are ID tags the page found. Drag a crosshair only if detection failed.' : 'Drag the line ends across your reference object.');
   if (S.step === 3 && S.outline) {
     const bb = K.ringBBox(S.outline);
     chip(fmt(bb.x1 - bb.x0) + ' × ' + fmt(bb.y1 - bb.y0) + ' mm');
@@ -109,12 +115,13 @@ function updateStageChrome() {
       if (c) chip(c.watertight ? 'Watertight mesh' : 'Mesh has ' + (c.openEdges + c.nonManifold) + ' bad edges', c.watertight ? 'good' : 'warn');
     }
     if (S.view !== 'layout') tool('Reset view', () => { glFit(); glDraw(); });
-    helpText(S.view === 'layout' ? (S.d.mode === 'horizontal' ? 'Top view. Click the pocket edge to move the finger notch.' : 'Front view of the holder on the board.') : 'Drag to orbit · scroll or pinch to zoom · right-drag or Shift-drag to pan');
+    helpText(S.view === 'layout' ? (S.d.mode === 'horizontal' ? 'Top view. Drag a notch to move it · double-click the pocket edge to add one · select + Delete to remove.' : 'Front view of the holder on the board.') : 'Drag to orbit · scroll or pinch to zoom · right-drag or Shift-drag to pan');
   }
 }
 
 /* ------------------------------------------------------------ image input */
 async function loadFile(file) {
+  if (PJ.looksLikeDesign(file)) return openDesign(file);
   if (!file || !/^image\//.test(file.type || 'image/')) { status('matStatus', 'That file is not an image.', 'err'); return; }
   busy(true, 'Reading photo…');
   try {
@@ -140,8 +147,8 @@ function setSource(drawable, isExample) {
   S.src = { data: id.data, width: id.width, height: id.height };
   S.srcCanvas = c; S.example = isExample;
   S.prep = null; S.outline = null; S.hist = []; S.sel = -1; S.seed = null; S.result = null; S.maxStep = 2;
-  S.d.notchAt = null;
   S.matPts = null; S.linePts = null;
+  resetNotches();
   busy(false);
   goStep(2);
   autoDetect();
@@ -277,8 +284,8 @@ function drawIV() {
     c.strokeStyle = accent; c.lineWidth = 2.5;
     c.beginPath(); c.moveTo(a[0], a[1]); c.lineTo(b[0], b[1]); c.stroke();
     crosshair(c, a[0], a[1], accent); crosshair(c, b[0], b[1], accent);
-    const len = +$('refLen').value || 0;
-    label(c, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2 - 14, len ? fmt(len, 2) + ' mm' : 'enter length');
+    const len = mmOf('refLen', 'refUnit');
+    label(c, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2 - 14, len > 0 ? fmtLen(len, 'refUnit') : 'enter length');
   }
   if (S.step === 3 && S.outline) {
     const pts = S.outline.map(p => toS(...o2i(p)));
@@ -423,13 +430,14 @@ window.addEventListener('keydown', e => {
   if (/INPUT|SELECT|TEXTAREA/.test(tag)) return;
   if (S.step === 3 && (e.key === 'Delete' || e.key === 'Backspace') && S.sel >= 0) { e.preventDefault(); deletePoint(); }
   if (S.step === 3 && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); }
+  if (S.step === 4 && S.view === 'layout' && (e.key === 'Delete' || e.key === 'Backspace') && S.notchSel >= 0) { e.preventDefault(); removeNotch(S.notchSel); }
 });
 
 /* ------------------------------------------------------------- step 2 */
 function autoDetect() {
   if (!S.src) return;
   if (S.scaleMode === 'line') { defaultLine(); drawIV(); return; }
-  const dx = parseFloat($('measDx').value), dy = parseFloat($('measDy').value);
+  const dx = mmOf('measDx', 'measUnit'), dy = mmOf('measDy', 'measUnit');
   const det = VZ.detectMatAuto(S.src, S.paper, { dx: dx > 0 ? dx : undefined, dy: dy > 0 ? dy : undefined });
   S.matDet = det; S.matManual = false;
   if (det && det.mode === 'tags' && det.key !== S.paper) { S.paper = det.key; $('paper').value = det.key; $('paper').dispatchEvent(new Event('change')); }
@@ -464,12 +472,37 @@ $('scaleSeg').addEventListener('click', e => {
 $('paper').addEventListener('change', e => {
   S.paper = e.target.value;
   const c = VZ.matCenters(VZ.MATS[S.paper]);
-  $('measDx').placeholder = c.dx.toFixed(1); $('measDy').placeholder = c.dy.toFixed(1);
+  setMeasPlaceholders();
+});
+function setMeasPlaceholders() {
+  const c = VZ.matCenters(VZ.MATS[S.paper]), k = unitK('measUnit');
+  for (const [id, v] of [['measDx', c.dx], ['measDy', c.dy]]) {
+    const el = $(id); el.placeholder = k === 1 ? v.toFixed(1) : (v / 25.4).toFixed(3);
+    el.min = k === 1 ? 50 : 2; el.max = k === 1 ? 400 : 16; el.step = k === 1 ? 0.1 : 0.001;
+  }
+}
+// switching units converts what was typed, so the length itself stays the same
+function convertField(id, from, to) { const el = $(id), v = parseFloat(el.value); if (v > 0) el.value = +(v * from / to).toFixed(to === 1 ? 2 : 4); }
+$('measUnit').addEventListener('focus', e => { e.target.dataset.prev = e.target.value; });
+$('measUnit').addEventListener('change', e => {
+  const from = e.target.dataset.prev === 'in' ? 25.4 : 1, to = unitK('measUnit'); e.target.dataset.prev = e.target.value;
+  convertField('measDx', from, to); convertField('measDy', from, to); setMeasPlaceholders();
+  if (S.src && S.step === 2 && S.scaleMode === 'mat') autoDetect();
+});
+function setRefUnitUI() {
+  const k = unitK('refUnit');
+  $('refLenLabel').textContent = k === 1 ? 'Length, mm' : 'Length, in';
+  $('refLen').step = k === 1 ? 0.01 : 0.001;
+}
+$('refUnit').addEventListener('focus', e => { e.target.dataset.prev = e.target.value; });
+$('refUnit').addEventListener('change', e => {
+  const from = e.target.dataset.prev === 'in' ? 25.4 : 1, to = unitK('refUnit'); e.target.dataset.prev = e.target.value;
+  convertField('refLen', from, to); setRefUnitUI(); drawIV();
 });
 $('paper').addEventListener('input', () => { if (S.src && S.step === 2) autoDetect(); });
 for (const id of ['measDx', 'measDy']) $(id).addEventListener('change', () => { if (S.src && S.step === 2 && S.scaleMode === 'mat') autoDetect(); });
 $('btnDetect').addEventListener('click', () => { S.matPts = null; autoDetect(); });
-$('refPreset').addEventListener('change', e => { if (e.target.value !== 'custom') $('refLen').value = e.target.value; else $('refLen').focus(); drawIV(); });
+$('refPreset').addEventListener('change', e => { if (e.target.value !== 'custom') $('refLen').value = +(parseFloat(e.target.value) / unitK('refUnit')).toFixed(4); else $('refLen').focus(); drawIV(); });
 $('refLen').addEventListener('input', () => { $('refPreset').value = 'custom'; drawIV(); });
 $('btnApplyScale').addEventListener('click', () => applyScale());
 
@@ -481,7 +514,7 @@ async function applyScale() {
       let work, mmpp;
       if (S.scaleMode === 'mat') {
         const spec = VZ.MATS[S.paper];
-        const dx = parseFloat($('measDx').value), dy = parseFloat($('measDy').value);
+        const dx = mmOf('measDx', 'measUnit'), dy = mmOf('measDy', 'measUnit');
         const useTags = S.matDet && S.matDet.mode === 'tags' && !S.matManual;
         const r = useTags ? VZ.rectifyH(S.src, S.matDet.fit.H, spec, { lens: S.matDet.fit.lens })
           : VZ.rectifyMat(S.src, S.matPts, spec, { dx: dx > 0 ? dx : undefined, dy: dy > 0 ? dy : undefined });
@@ -491,8 +524,8 @@ async function applyScale() {
       } else {
         const [a, b] = S.linePts;
         const dpx = Math.hypot(b[0] - a[0], b[1] - a[1]);
-        const len = parseFloat($('refLen').value);
-        if (!(len > 0)) throw new Error('Enter the real length of the reference line in millimetres.');
+        const len = mmOf('refLen', 'refUnit');
+        if (!(len > 0)) throw new Error('Enter the real length of the reference line.');
         if (dpx < 20) throw new Error('The reference line is too short. Drag its ends across the reference object.');
         work = S.src; mmpp = len / dpx;
       }
@@ -500,7 +533,9 @@ async function applyScale() {
       prepareWork();
       S.hist = []; S.sel = -1; S.tr.points = [];
     });
+    const gen = S.gen;
     const ok = await runTrace();
+    if (gen !== S.gen || ok === null) return;
     busy(false);
     if (ok) { S.maxStep = Math.max(S.maxStep, 3); goStep(3); }
     else status('scaleStatus', 'Nothing stood out from the background. Check the scale markers or use a plainer background.', 'err');
@@ -520,6 +555,7 @@ function prepareWork() {
 /* ------------------------------------------------------------- step 3 */
 // auto-trace: standard segmentation (or AI), then sub-pixel edge refinement
 async function runTrace() {
+  const gen = S.gen;
   const seg = VZ.segment(S.prep, { threshold: S.threshold, seed: S.seed });
   S.segInfo = seg;
   let mask = seg ? seg.mask : null;
@@ -540,6 +576,7 @@ async function runTrace() {
     await later(() => {});
     try { ring = VZ.refineOutline(ring, S.prep); } catch (e) { /* keep the unrefined outline */ }
   }
+  if (gen !== S.gen) return null;
   S.outline = ring;
   outlineChanged(true);
   return true;
@@ -642,7 +679,6 @@ function deletePoint() {
   pushHist(); S.outline.splice(S.sel, 1); S.sel = Math.min(S.sel, S.outline.length - 1); outlineChanged();
 }
 function outlineChanged(fresh) {
-  S.d.notchAt = null;
   S.result = S.result && fresh ? null : S.result;
   renderOutlineSpec(); updateStageChrome(); drawIV();
 }
@@ -712,6 +748,61 @@ function straighten() {
   const th = principalAngle(S.outline);
   S.rot = normDeg(S.d.mode === 'vertical' ? 90 - th : -th);
 }
+// notch positions are stored in the outline's own frame (photo mm), so they stay put when the outline is rotated
+function toDesign(p) {
+  const c = centroidOf(S.outline), a = S.rot * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a);
+  const x = p[0] - c[0], y = p[1] - c[1]; return [x * ca - y * sa, x * sa + y * ca];
+}
+function fromDesign(q) {
+  const c = centroidOf(S.outline), a = -S.rot * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a);
+  return [c[0] + q[0] * ca - q[1] * sa, c[1] + q[0] * sa + q[1] * ca];
+}
+function resetNotches() { S.d.notches = [{ at: null, d: S.d.notchD }]; S.notchSel = -1; }
+const MAX_NOTCHES = 8;
+function renderNotchList() {
+  const box = $('notchList'); box.innerHTML = '';
+  const d = S.d;
+  $('notchRows').style.display = d.notchOn ? '' : 'none';
+  d.notches.forEach((n, i) => {
+    const row = document.createElement('div'); row.className = 'notchrow' + (i === S.notchSel ? ' on' : '');
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'pick'; b.textContent = 'Notch ' + (i + 1) + (n.at ? '' : ' (front)');
+    b.title = 'Select this notch'; b.addEventListener('click', () => { S.notchSel = i === S.notchSel ? -1 : i; renderNotchList(); if (S.view === 'layout') drawLayout(); else setView('layout'); });
+    const inp = document.createElement('input'); inp.type = 'number'; inp.min = 8; inp.max = 40; inp.step = 1; inp.value = n.d; inp.setAttribute('aria-label', 'Notch ' + (i + 1) + ' diameter in mm');
+    inp.addEventListener('change', () => { const v = Math.max(8, Math.min(40, parseFloat(inp.value) || n.d)); n.d = v; inp.value = v; d.notchD = v; requestBuild(); });
+    const mm = document.createElement('span'); mm.className = 'unit'; mm.textContent = 'mm';
+    const x = document.createElement('button'); x.type = 'button'; x.className = 'x'; x.textContent = '×'; x.title = 'Remove notch ' + (i + 1);
+    x.addEventListener('click', () => removeNotch(i));
+    row.append(b, inp, mm, x); box.appendChild(row);
+  });
+  $('btnAddNotch').disabled = d.notches.length >= MAX_NOTCHES;
+  if (d.notchOn && !d.notches.length) { const p = document.createElement('p'); p.className = 'hint'; p.textContent = 'No notches yet. Add one, or double-click the pocket edge in the Layout view.'; box.appendChild(p); }
+}
+function removeNotch(i) {
+  S.d.notches.splice(i, 1);
+  if (S.notchSel >= S.d.notches.length) S.notchSel = S.d.notches.length - 1;
+  if (S.notchSel === i) S.notchSel = -1;
+  renderNotchList(); requestBuild(true);
+}
+function addNotchAt(q) { // q in the design (layout minus shift) frame, or null for automatic
+  if (S.d.notches.length >= MAX_NOTCHES) return;
+  let at = q ? fromDesign(q) : null;
+  const L = S.result && S.result.layout;
+  if (!q && L && L.pocket) {
+    // the pocket edge point farthest from the existing notches (frontmost if there are none)
+    const used = (L.notches || []).map(n => [n.x, n.y]);
+    let best = null, bestS = -Infinity;
+    for (const reg of L.pocket) for (const p of reg.outer) {
+      const s = used.length ? Math.min(...used.map(u => Math.hypot(p[0] - u[0], p[1] - u[1]))) : -p[1];
+      if (s > bestS) { bestS = s; best = p; }
+    }
+    if (best) at = fromDesign([best[0] - L.sx, best[1] - L.sy]);
+  }
+  S.d.notchOn = true; $('notchOn').checked = true;
+  S.d.notches.push({ at, d: S.d.notchD });
+  S.notchSel = S.d.notches.length - 1;
+  renderNotchList(); requestBuild(true);
+}
+$('btnAddNotch').addEventListener('click', () => { addNotchAt(null); if (S.view !== 'layout') setView('layout'); });
 function designOutline() {
   const c = centroidOf(S.outline), a = S.rot * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a);
   return S.outline.map(p => { const x = p[0] - c[0], y = p[1] - c[1]; return [x * ca - y * sa, x * sa + y * ca]; });
@@ -735,7 +826,7 @@ function renderMounts() {
 const sliders = [
   ['clear', 'clearance', v => fmt(v) + ' mm'], ['wall', 'wall', v => fmt(v) + ' mm'], ['floor', 'floor', v => fmt(v) + ' mm'],
   ['cpct', 'cpct', v => Math.round(v) + '%'], ['fit', 'fit', v => (v > 0 ? '+' : v < 0 ? '−' : '±') + fmt(Math.abs(v), 2) + ' mm'],
-  ['bolth', 'bolth', v => fmt(v) + ' mm'], ['notchD', 'notchD', v => Math.round(v) + ' mm'], ['barPos', 'barPos', v => Math.round(v) + '%'],
+  ['bolth', 'bolth', v => fmt(v) + ' mm'], ['barPos', 'barPos', v => Math.round(v) + '%'],
   ['barH', 'barH', v => Math.round(v) + ' mm'], ['labelSize', 'labelSize', v => fmt(v) + ' mm'],
   ['standoff', 'standoff', v => fmt(v) + ' mm'], ['lipH', 'lipH', v => fmt(v) + ' mm'], ['seatT', 'seatT', v => fmt(v) + ' mm'],
   ['recess', 'recess', v => fmt(v) + ' mm'],
@@ -776,6 +867,7 @@ function syncDesignUI() {
   $('cpWrap').style.display = d.mode === 'vertical' ? 'contents' : 'none';
   $('boltWrap').style.display = d.mount === 'bolt' ? 'contents' : 'none';
   $('notchGroup').style.display = d.mode === 'horizontal' ? '' : 'none';
+  renderNotchList();
   $('barGroup').style.display = d.mode === 'vertical' ? '' : 'none';
   renderPrintNotes();
 }
@@ -783,7 +875,7 @@ $('modeCards').addEventListener('click', e => {
   const c = e.target.closest('.card'); if (!c) return;
   if (S.d.mode === c.dataset.mode) return;
   if (S.d.mount === 'gridfinity' && c.dataset.mode !== 'horizontal') return;
-  S.d.mode = c.dataset.mode; S.d.notchAt = null;
+  S.d.mode = c.dataset.mode;
   if (S.outline) straighten();
   syncDesignUI(); requestBuild();
 });
@@ -797,16 +889,16 @@ $('gfMag').addEventListener('change', e => { S.d.gfMag = e.target.checked; reque
 $('hookCount').addEventListener('change', e => { S.d.hookCount = e.target.value; requestBuild(); });
 $('engrave').addEventListener('change', e => { S.d.engrave = e.target.checked; requestBuild(); });
 $('thick').addEventListener('input', e => { const v = parseFloat(e.target.value); if (v > 0) { S.d.thickness = Math.min(120, v); $('thickV').textContent = fmt(S.d.thickness) + ' mm'; if (S.d.pdepth == null) { $('pdepth').value = Math.min(60, S.d.thickness); $('pdepthV').textContent = fmt(Math.min(60, S.d.thickness)) + ' mm (auto)'; } requestBuild(); } });
-$('rot').addEventListener('input', e => { S.rot = +e.target.value; $('rotV').textContent = S.rot + '°'; S.d.notchAt = null; requestBuild(); });
-$('rotL').addEventListener('click', () => { S.rot = normDeg(S.rot + 90); S.d.notchAt = null; syncDesignUI(); requestBuild(); });
-$('rotR').addEventListener('click', () => { S.rot = normDeg(S.rot - 90); S.d.notchAt = null; syncDesignUI(); requestBuild(); });
-$('rotAuto').addEventListener('click', () => { straighten(); S.d.notchAt = null; syncDesignUI(); requestBuild(); });
+$('rot').addEventListener('input', e => { S.rot = +e.target.value; $('rotV').textContent = S.rot + '°'; requestBuild(); });
+$('rotL').addEventListener('click', () => { S.rot = normDeg(S.rot + 90); syncDesignUI(); requestBuild(); });
+$('rotR').addEventListener('click', () => { S.rot = normDeg(S.rot - 90); syncDesignUI(); requestBuild(); });
+$('rotAuto').addEventListener('click', () => { straighten(); syncDesignUI(); requestBuild(); });
 for (const [id, key, f] of sliders) {
   $(id).addEventListener('input', e => { S.d[key] = +e.target.value; $(id + 'V').textContent = f(S.d[key]); requestBuild(); });
 }
 $('pdepth').addEventListener('input', e => { S.d.pdepth = +e.target.value; $('pdepthV').textContent = fmt(S.d.pdepth) + ' mm'; requestBuild(); });
 $('grid').addEventListener('change', e => { S.d.grid = e.target.checked; requestBuild(); });
-$('notchOn').addEventListener('change', e => { S.d.notchOn = e.target.checked; requestBuild(); });
+$('notchOn').addEventListener('change', e => { S.d.notchOn = e.target.checked; if (S.d.notchOn && !S.d.notches.length) S.d.notches.push({ at: null, d: S.d.notchD }); renderNotchList(); requestBuild(); });
 $('labelText').addEventListener('input', e => { S.d.label = e.target.value; requestBuild(); });
 
 /* ------------------------------------------------------------- label text */
@@ -888,7 +980,7 @@ function currentParams() {
     outline: designOutline(), mode: d.mode, mount: d.mount, thickness: d.thickness, clearance: d.clearance,
     wall: d.wall, floor: d.floor, pocketDepth: d.pdepth == null ? Math.min(60, d.thickness) : d.pdepth,
     cradlePct: d.cpct / 100, barPos: d.barPos / 100, barH: d.barH, barT: 3, grid: d.grid, fit: d.fit, boltHole: d.bolth,
-    notch: { enabled: d.mode === 'horizontal' && d.notchOn, diameter: d.notchD, at: d.notchAt },
+    notches: d.mode === 'horizontal' && d.notchOn ? d.notches.map(n => ({ at: n.at ? toDesign(n.at) : null, diameter: n.d })) : [],
     label: lab,
     flatStyle: d.flatStyle, standoff: d.standoff, hookCount: d.hookCount === 'auto' ? 'auto' : +d.hookCount,
     lipH: d.lipH, lipT: Math.max(3, Math.min(6, d.lipH * 0.6)), seatT: d.seatT, recess: d.recess, engrave: d.engrave,
@@ -900,7 +992,9 @@ function doBuild() {
   $('dlHolder').disabled = true;
   busy(true, 'Building the holder…');
   const job = { kind: 'holder', P: currentParams(), name: fileBase() };
+  const gen = S.gen;
   submit(job, msg => {
+    if (gen !== S.gen) return;
     busy(false);
     if (!msg.ok) { S.result = null; renderResult(msg.error); return; }
     S.result = msg;
@@ -1235,7 +1329,16 @@ function drawLayout() {
     for (const ring of [r.outer, ...r.holes]) ring.forEach((p, i) => { const q = P(p[0], p[1]); i ? c.lineTo(q[0], q[1]) : c.moveTo(q[0], q[1]); });
     c.fillStyle = 'rgba(217,72,15,0.18)'; c.fill('evenodd'); c.strokeStyle = accent; c.lineWidth = 1.5; c.stroke();
   }
-  if (L.notch) { const q = P(L.notch.x, L.notch.y); c.setLineDash([4, 3]); c.strokeStyle = accent; c.beginPath(); c.arc(q[0], q[1], L.notch.r * k, 0, 7); c.stroke(); c.setLineDash([]); }
+  (L.notches || (L.notch ? [L.notch] : [])).forEach((n, i) => {
+    const drag = LY.drag && LY.drag.i === i && LY.drag.moved ? LY.drag : null;
+    const q = drag ? P(drag.x, drag.y) : P(n.x, n.y), sel = i === S.notchSel;
+    c.setLineDash(sel ? [] : [4, 3]); c.strokeStyle = accent; c.lineWidth = sel ? 2.5 : 1.5;
+    c.beginPath(); c.arc(q[0], q[1], n.r * k, 0, 7); c.stroke(); c.setLineDash([]);
+    if (sel) { c.fillStyle = 'rgba(217,72,15,0.12)'; c.fill(); }
+    c.fillStyle = accent; c.beginPath(); c.arc(q[0], q[1], 9, 0, 7); c.fill();
+    c.fillStyle = '#fff'; c.font = '600 11px ' + cssVar('--mono'); c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.fillText(String(i + 1), q[0], q[1] + 0.5); c.textAlign = 'left'; c.textBaseline = 'alphabetic';
+  });
   for (const sp of L.supports || []) {
     path(sp.ring); c.fillStyle = ink; c.globalAlpha = 0.3; c.fill(); c.globalAlpha = 1;
     const a = P(sp.x0, sp.lipTop), b = P(sp.x1, sp.lipTop); c.strokeStyle = ink; c.lineWidth = 2; c.beginPath(); c.moveTo(a[0], a[1]); c.lineTo(b[0], b[1]); c.stroke();
@@ -1263,14 +1366,49 @@ function drawLayout() {
   if (L.view === 'top') { const t = P(0, 0); c.fillText('board side ↑', t[0], t[1] - 10); }
   else { const t = P(L.W, L.y1); c.fillText(fmt(L.y1, 1) + ' mm tall', t[0] + 8, t[1] + 12); }
 }
-LY.canvas.addEventListener('click', e => {
-  if (!S.result || !S.result.layout || S.d.mode !== 'horizontal' || !S.d.notchOn || !LY.tf) return;
+// notches: drag to move, double-click the pocket edge to add, select + Delete to remove
+function lyPos(e) {
   const r = LY.canvas.getBoundingClientRect();
-  const sx = e.clientX - r.left, sy = e.clientY - r.top;
-  const x = (sx - LY.tf.ox) / LY.tf.k, y = (LY.tf.oy - sy) / LY.tf.k;
+  return [(e.clientX - r.left - LY.tf.ox) / LY.tf.k, (LY.tf.oy - (e.clientY - r.top)) / LY.tf.k];
+}
+function lyNotchAt(x, y) {
+  const L = S.result && S.result.layout; if (!L || !L.notches || !LY.tf) return -1;
+  let best = -1, bd = Infinity;
+  L.notches.forEach((n, i) => { const d = Math.hypot(n.x - x, n.y - y); if (d < Math.max(n.r, 12 / LY.tf.k) && d < bd) { bd = d; best = i; } });
+  return best;
+}
+const lyEditable = () => S.result && S.result.layout && S.d.mode === 'horizontal' && LY.tf;
+LY.canvas.addEventListener('pointerdown', e => {
+  if (!lyEditable() || !S.d.notchOn) return;
+  const [x, y] = lyPos(e), i = lyNotchAt(x, y);
+  S.notchSel = i; renderNotchList();
+  if (i >= 0) { LY.drag = { i, x, y, moved: false, id: e.pointerId }; LY.canvas.setPointerCapture(e.pointerId); }
+  drawLayout();
+});
+LY.canvas.addEventListener('pointermove', e => {
+  if (!lyEditable()) return;
+  const [x, y] = lyPos(e);
+  if (!LY.drag) { LY.canvas.style.cursor = S.d.notchOn && lyNotchAt(x, y) >= 0 ? 'grab' : 'default'; return; }
+  const dr = LY.drag;
+  if (!dr.moved && Math.hypot(x - dr.x, y - dr.y) * LY.tf.k < 3) return;
+  dr.moved = true; dr.x = x; dr.y = y;
+  LY.canvas.style.cursor = 'grabbing';
   const L = S.result.layout;
-  S.d.notchAt = [x - L.sx, y - L.sy];
-  requestBuild(true);
+  S.d.notches[dr.i].at = fromDesign([x - L.sx, y - L.sy]);
+  drawLayout(); requestBuild();
+});
+const lyEnd = () => {
+  if (!LY.drag) return;
+  const moved = LY.drag.moved; LY.drag = null; LY.canvas.style.cursor = 'default';
+  if (moved) { renderNotchList(); requestBuild(true); }
+};
+LY.canvas.addEventListener('pointerup', lyEnd); LY.canvas.addEventListener('pointercancel', lyEnd);
+LY.canvas.addEventListener('dblclick', e => {
+  if (!lyEditable()) return;
+  const [x, y] = lyPos(e);
+  if (lyNotchAt(x, y) >= 0) return;
+  const L = S.result.layout;
+  addNotchAt([x - L.sx, y - L.sy]);
 });
 
 /* -------------------------------------------------------------- resize */
@@ -1280,9 +1418,149 @@ new ResizeObserver(() => {
 }).observe(stage);
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { drawIV(); glDraw(); if (S.view === 'layout') drawLayout(); });
 
+/* ------------------------------------------------ start over / design files */
+function toast(text, cls) {
+  const t = $('toast'); t.textContent = text; t.className = 'toast on' + (cls ? ' ' + cls : '');
+  clearTimeout(toast.tm); toast.tm = setTimeout(() => { t.className = 'toast' + (cls ? ' ' + cls : ''); }, cls === 'err' ? 7000 : 3500);
+}
+let INPUTS0 = null; // the sheet's form controls as first loaded
+function snapshotInputs() {
+  INPUTS0 = [...document.querySelectorAll('.sheet input, .sheet select')].filter(el => el.id && el.type !== 'file').map(el => [el.id, el.value, el.checked]);
+}
+function setScaleModeUI() {
+  [...$('scaleSeg').children].forEach(x => x.classList.toggle('on', x.dataset.mode === S.scaleMode));
+  $('scaleMat').style.display = S.scaleMode === 'mat' ? '' : 'none';
+  $('scaleLine').style.display = S.scaleMode === 'line' ? '' : 'none';
+}
+// Clear every trace of the current photo and design. Stale results from jobs that are
+// still running are dropped because S.gen changes.
+function resetState() {
+  S.gen++;
+  clearTimeout(buildTimer);
+  if (W.pending) { W.cb.delete(W.pending.id); W.pending = null; }
+  Object.assign(S, {
+    maxStep: 1, example: false, src: null, srcCanvas: null,
+    scaleMode: 'mat', paper: 'letter', matPts: null, linePts: null, matDet: null, matManual: false, matFit: null, needDetect: false,
+    prep: null, workCanvas: null, threshold: null, seed: null, segInfo: null, aiInfo: null, work: null,
+    outline: null, hist: [], sel: -1, tapMode: false, rot: 0, rotDone: false, result: null, notchSel: -1,
+  });
+  const imageId = S.tr.imageId || 0;
+  S.d = JSON.parse(JSON.stringify(DEF.d));
+  S.tr = Object.assign(JSON.parse(JSON.stringify(DEF.tr)), { imageId });
+  if (INPUTS0) for (const [id, v, c] of INPUTS0) { const el = $(id); if (!el) continue; el.value = v; if (el.type === 'checkbox' || el.type === 'radio') el.checked = c; }
+  $('paper').dispatchEvent(new Event('change'));
+  setScaleModeUI(); setRefUnitUI();
+  document.querySelectorAll('.sheet .status').forEach(el => { if (el.id) status(el.id, ''); });
+  $('resultSpec').innerHTML = ''; $('warnList').innerHTML = '';
+  $('dlHolder').disabled = true;
+  G.mesh = null; IV.img = null; LY.drag = null;
+  S.view = 'board';
+  busy(false);
+}
+function resetAll() {
+  resetState();
+  goStep(1);
+  $('btnSaveDesign').disabled = true;
+  document.querySelector('.sheet').scrollTop = 0;
+}
+function askReset() {
+  if (!S.src) { resetAll(); return; }
+  const dlg = $('resetDlg');
+  $('dlgSave').style.display = S.outline && S.work ? '' : 'none';
+  if (typeof dlg.showModal === 'function') dlg.showModal();
+  else resetAll(); // very old browsers: no dialog element
+}
+$('brandHome').addEventListener('click', e => { e.preventDefault(); askReset(); });
+$('btnReset').addEventListener('click', askReset);
+$('dlgCancel').addEventListener('click', () => $('resetDlg').close());
+$('dlgReset').addEventListener('click', () => { $('resetDlg').close(); resetAll(); toast('Cleared. Start with a new photo.'); });
+$('dlgSave').addEventListener('click', async () => { $('resetDlg').close(); if (await saveDesign()) resetAll(); });
+
+function designName() { return (slug(S.d.label) || 'tool') + '-design' + PJ.EXT; }
+async function saveDesign() {
+  if (!S.outline || !S.work) { toast('Trace a tool first, then save the design.', 'err'); return false; }
+  busy(true, 'Saving the design…');
+  try {
+    await later(() => {});
+    const source = S.srcCanvas ? S.srcCanvas.toDataURL('image/jpeg', 0.92) : null;
+    const workIsSource = S.work.img === S.src;
+    const work = workIsSource ? null : imageDataToCanvas(S.work.img).toDataURL('image/jpeg', 0.92);
+    const text = PJ.pack(Object.assign({}, S, { inputs: { refLen: $('refLen').value, refPreset: $('refPreset').value, refUnit: $('refUnit').value, measDx: $('measDx').value, measDy: $('measDy').value, measUnit: $('measUnit').value } }), { source, work, workIsSource });
+    busy(false);
+    const name = designName();
+    saveFile(name, text, 'application/json', S.step === 4 ? 'dlStatus' : null);
+    toast('Saved ' + name + ' (' + (text.length / 1048576).toFixed(1) + ' MB).');
+    return true;
+  } catch (e) {
+    busy(false);
+    toast('Could not save the design: ' + e.message, 'err');
+    return false;
+  }
+}
+$('btnSaveDesign').addEventListener('click', () => saveDesign());
+$('dlDesign').addEventListener('click', () => saveDesign());
+
+function decodeImage(url) {
+  return new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error('The photo in this design file could not be read.')); im.src = url; });
+}
+function imageToData(im, w, h) {
+  const c = document.createElement('canvas'); c.width = w || im.naturalWidth; c.height = h || im.naturalHeight;
+  const ctx = c.getContext('2d', { willReadFrequently: true }); ctx.drawImage(im, 0, 0, c.width, c.height);
+  const id = ctx.getImageData(0, 0, c.width, c.height);
+  return { canvas: c, img: { data: id.data, width: id.width, height: id.height } };
+}
+async function openDesign(file) {
+  if (!file) return;
+  if (file.size > 150 * 1048576) { toast('That file is too large to be a Tool-Trace design.', 'err'); return; }
+  busy(true, 'Opening the design…');
+  try {
+    const P = PJ.parse(await file.text(), DEF.d);
+    const srcIm = P.source ? await decodeImage(P.source) : null;
+    const workIm = P.work.image ? await decodeImage(P.work.image) : null;
+    resetState();
+    if (srcIm) { const s = imageToData(srcIm); S.src = s.img; S.srcCanvas = s.canvas; }
+    S.example = P.example;
+    // scale
+    S.scaleMode = P.scale.mode; S.paper = P.scale.paper;
+    $('measUnit').value = P.scale.measUnit; $('refUnit').value = P.scale.refUnit; setRefUnitUI();
+    $('paper').value = S.paper; $('paper').dispatchEvent(new Event('change'));
+    setScaleModeUI();
+    if (P.scale.refLen) $('refLen').value = P.scale.refLen;
+    $('refPreset').value = [...$('refPreset').options].some(o => o.value === P.scale.refPreset) ? P.scale.refPreset : 'custom';
+    $('measDx').value = P.scale.measDx; $('measDy').value = P.scale.measDy;
+    S.matPts = P.scale.matPts; S.linePts = P.scale.linePts; S.matManual = P.scale.matManual; S.matFit = P.scale.matFit;
+    S.needDetect = !!S.src && S.scaleMode === 'mat' && !S.matManual;
+    if (S.scaleMode === 'mat' && S.matManual) status('detectStatus', 'Using the crosshair positions saved with this design.', '');
+    // traced photo
+    S.tr = Object.assign(S.tr, { method: P.trace.method, refine: P.trace.refine, shadows: P.trace.shadows, tapLabel: P.trace.tapLabel });
+    const work = P.work.isSource ? S.src : imageToData(workIm).img;
+    if (!work) throw new Error('The photo in this design file is missing.');
+    S.work = { img: work, mmpp: P.work.mmPerPx };
+    prepareWork();
+    if (P.trace.threshold != null) { S.threshold = P.trace.threshold; $('thr').value = Math.round(Math.min(300, Math.max(10, S.threshold))); }
+    S.seed = P.trace.seed; S.tr.points = P.trace.points;
+    // outline and holder
+    S.outline = P.outline;
+    S.d = P.design;
+    for (const [id, key] of sliders) { const el = $(id); S.d[key] = Math.min(+el.max, Math.max(+el.min, S.d[key])); }
+    if (S.d.pdepth != null) S.d.pdepth = Math.min(+$('pdepth').max, Math.max(+$('pdepth').min, S.d.pdepth));
+    S.rot = P.rot; S.rotDone = true; S.view = 'board';
+    S.maxStep = 4;
+    busy(false);
+    goStep(4);
+    $('btnSaveDesign').disabled = false;
+    toast('Opened ' + (file.name || 'the design') + '.');
+  } catch (e) {
+    busy(false);
+    toast(e.message || 'That design file could not be opened.', 'err');
+  }
+}
+for (const id of ['designIn', 'designIn2']) $(id).addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) openDesign(f); });
+
 /* --------------------------------------------------------------- start */
 makeWorker();
 $('paper').dispatchEvent(new Event('change'));
+snapshotInputs();
 goStep(1);
 const start = () => loadExample(true).catch(() => busy(false));
 if (document.fonts && document.fonts.ready) Promise.race([document.fonts.ready, new Promise(r => setTimeout(r, 1500))]).then(start); else start();
