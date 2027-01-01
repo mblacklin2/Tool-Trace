@@ -39,6 +39,17 @@ ok(P.trace.method === 'ai' && P.trace.shadows === false && P.trace.threshold ===
 ok(P.work.mmPerPx === 0.125 && P.work.image === png && P.source === png && P.rot === -90, 'images, scale and rotation');
 ok(PJ.looksLikeDesign({ name: 'wrench.tooltrace', type: '' }) && !PJ.looksLikeDesign({ name: 'a.jpg', type: 'image/jpeg' }), 'file type sniffing');
 
+// arc segments and the hand-drawn trace method survive a save and reopen
+{
+  const arcs = JSON.parse(text);
+  arcs.outline[0] = [0, 0, 0.5, -0.25]; arcs.outline[2] = [150, 20, 7, 0.1]; arcs.trace.method = 'draw';
+  const P3 = PJ.parse(JSON.stringify(arcs), DEF);
+  ok(P3.outline[0].length === 4 && P3.outline[0][3] === -0.25 && P3.outline[2].length === 2 && P3.outline[1].length === 2, 'arc grips kept; out-of-range grip dropped');
+  ok(P3.trace.method === 'draw', 'hand-drawn trace method kept');
+  const again = JSON.parse(PJ.pack(Object.assign({}, st, { outline: P3.outline }), { source: png, work: png }));
+  ok(again.outline[0].length === 4 && again.outline[1].length === 2, 'pack writes arcs as [x, y, u, v]');
+}
+
 // hostile / broken files
 const mod = f => { const x = JSON.parse(text); f(x); return JSON.stringify(x); };
 throws(() => PJ.parse('not json', DEF), /valid JSON/, 'rejects non-JSON');

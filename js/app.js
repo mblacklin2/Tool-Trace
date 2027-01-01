@@ -80,7 +80,7 @@ function goStep(n) {
 function canGo(i) {
   if (i === 1) return true;
   if (i === 2) return !!S.src;
-  if (i === 3) return !!S.outline;
+  if (i === 3) return !!S.outline || (!!S.prep && S.tr.method === 'draw');
   if (i === 4) return !!S.outline;
   return false;
 }
@@ -100,11 +100,14 @@ function updateStageChrome() {
   }
   if (S.step === 1 && !S.src) helpText('Choose or drop a photo to begin.');
   if (S.step === 2) helpText(S.scaleMode === 'mat' ? 'Green boxes are ID tags the page found. Drag a crosshair only if detection failed.' : 'Drag the line ends across your reference object.');
-  if (S.step === 3 && S.outline) {
-    const bb = K.ringBBox(S.outline);
+  if (S.step === 3 && S.draft) {
+    chip(S.draft.length + (S.draft.length === 1 ? ' point' : ' points'));
+    helpText('Click around the tool to place points · click the first point, double-click or press Enter to close · Backspace removes the last point · drag to pan');
+  } else if (S.step === 3 && S.outline) {
+    const bb = K.ringBBox(flatOutline());
     chip(fmt(bb.x1 - bb.x0) + ' × ' + fmt(bb.y1 - bb.y0) + ' mm');
     if (S.aiInfo) chip('AI confidence ' + Math.round(S.aiInfo.score * 100) + '%');
-    helpText(S.tapMode ? (S.tr.method === 'ai' ? (S.tr.tapLabel ? 'Tap parts of the tool the AI missed.' : 'Tap areas that are not the tool.') : 'Tap the tool to select it.') : 'Drag points · double-click an edge to add · select + Delete to remove · drag empty space to pan');
+    helpText(S.tapMode && S.tr.method !== 'draw' ? (S.tr.method === 'ai' ? (S.tr.tapLabel ? 'Tap parts of the tool the AI missed.' : 'Tap areas that are not the tool.') : 'Tap the tool to select it.') : 'Drag points or arc grips · double-click an edge to add a point · right-click or long-press an edge for arc or line · select + Delete to remove');
   }
   if (S.step === 4) {
     if (S.result && S.result.dims) {
@@ -287,11 +290,42 @@ function drawIV() {
     const len = mmOf('refLen', 'refUnit');
     label(c, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2 - 14, len > 0 ? fmtLen(len, 'refUnit') : 'enter length');
   }
-  if (S.step === 3 && S.outline) {
+  if (S.step === 3 && S.draft) {
+    // polygon being drawn: placed points, then a rubber band to the pointer
+    const pts = S.draft.map(p => toS(...o2i(p)));
+    c.strokeStyle = accent; c.lineWidth = 2;
+    c.beginPath(); pts.forEach((q, i) => i ? c.lineTo(q[0], q[1]) : c.moveTo(q[0], q[1]));
+    if (IV.hover && pts.length) { c.setLineDash([6, 5]); c.lineTo(IV.hover[0], IV.hover[1]); }
+    c.stroke(); c.setLineDash([]);
+    pts.forEach((q, i) => {
+      const first = i === 0 && pts.length >= 3, hot = first && IV.hover && Math.hypot(IV.hover[0] - q[0], IV.hover[1] - q[1]) < 14;
+      c.fillStyle = hot ? accent : '#fff'; c.strokeStyle = accent; c.lineWidth = 1.5;
+      const r = first ? 7 : 4.5;
+      c.beginPath(); if (first) c.arc(q[0], q[1], r, 0, 7); else c.rect(q[0] - r, q[1] - r, 2 * r, 2 * r); c.fill(); c.stroke();
+    });
+  }
+  if (S.step === 3 && S.outline && !S.draft) {
     const pts = S.outline.map(p => toS(...o2i(p)));
-    c.beginPath(); pts.forEach((q, i) => i ? c.lineTo(q[0], q[1]) : c.moveTo(q[0], q[1])); c.closePath();
+    const flat = SH.flatten(S.outline, 0.05).map(p => toS(...o2i(p)));
+    c.beginPath(); flat.forEach((q, i) => i ? c.lineTo(q[0], q[1]) : c.moveTo(q[0], q[1])); c.closePath();
     c.fillStyle = 'rgba(217,72,15,0.16)'; c.fill();
     c.strokeStyle = accent; c.lineWidth = 2; c.stroke();
+    if (IV.segHot >= 0 && IV.segHot < S.outline.length && !$('ctxMenu').hidden) {
+      // the segment the menu is for
+      const sg = SH.segment(S.outline, IV.segHot, 0.05).map(p => toS(...o2i(p)));
+      c.save(); c.strokeStyle = cssVar('--cyan') || '#0b7285'; c.lineWidth = 5; c.lineCap = 'round';
+      c.beginPath(); sg.forEach((q, i) => i ? c.lineTo(q[0], q[1]) : c.moveTo(q[0], q[1])); c.stroke(); c.restore();
+    }
+    // arc grips: a round handle on each arc, joined to its ends by thin guide lines
+    S.outline.forEach((p, i) => {
+      if (!SH.isArc(p)) return;
+      const n = S.outline[(i + 1) % S.outline.length], g = toS(...o2i(SH.grip(p, n))), a = pts[i], b = pts[(i + 1) % pts.length];
+      c.save(); c.strokeStyle = accent; c.globalAlpha = 0.55; c.lineWidth = 1; c.setLineDash([3, 4]);
+      c.beginPath(); c.moveTo(a[0], a[1]); c.lineTo(g[0], g[1]); c.lineTo(b[0], b[1]); c.stroke(); c.restore();
+      const hot = IV.gripSel === i;
+      c.fillStyle = hot ? accent : '#fff'; c.strokeStyle = hot ? '#fff' : accent; c.lineWidth = 2;
+      c.beginPath(); c.arc(g[0], g[1], hot ? 7 : 6, 0, 7); c.fill(); c.stroke();
+    });
     const sz = 4.5;
     c.lineWidth = 1.5;
     pts.forEach((q, i) => {
@@ -334,6 +368,8 @@ function hitHandle(pts, sx, sy, r) {
 function evPos(e) { const r = IV.canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }
 IV.canvas.addEventListener('pointerdown', e => {
   if (!IV.img) return;
+  if (e.button === 2) return; // right-click opens the segment menu (contextmenu)
+  closeCtx();
   IV.canvas.setPointerCapture(e.pointerId);
   const [sx, sy] = evPos(e);
   IV.ptrs.set(e.pointerId, [sx, sy]);
@@ -351,21 +387,33 @@ IV.canvas.addEventListener('pointerdown', e => {
       return;
     }
   }
+  if (S.step === 3 && S.draft) {
+    // drawing: a click (press and release without moving) places a point; a drag pans
+    IV.drag = { type: 'pan', sx, sy, ox: IV.ox, oy: IV.oy, click: true };
+    return;
+  }
   if (S.step === 3 && S.outline) {
     const now = performance.now();
     const isDouble = e.pointerType !== 'mouse' && IV.lastTap && now - IV.lastTap.t < 320 && Math.hypot(IV.lastTap.x - sx, IV.lastTap.y - sy) < 24;
     IV.lastTap = { t: now, x: sx, y: sy };
     if (isDouble) { insertPointAt(sx, sy); IV.drag = null; return; }
-    if (S.tapMode) {
+    if (e.pointerType !== 'mouse') {
+      // long-press on an edge opens the arc / line menu
+      clearTimeout(IV.lp);
+      IV.lp = setTimeout(() => { if (IV.drag && !IV.drag.moved && IV.ptrs.size === 1) { const d = IV.drag; IV.drag = null; if (d.type === 'pt') S.hist.pop(); openSegMenu(e.clientX, e.clientY, sx, sy); } }, 550);
+    }
+    if (S.tapMode && S.tr.method !== 'draw') {
       const p = toI(sx, sy);
       if (S.tr.method === 'ai') S.tr.points.push([p[0], p[1], S.tr.tapLabel]);
       else S.seed = p;
       retrace(); return;
     }
     const pts = S.outline.map(p => o2i(p));
+    const gi = hitGrip(sx, sy, e.pointerType === 'mouse' ? 10 : 18);
+    if (gi >= 0) { IV.gripSel = gi; S.sel = -1; pushHist(); IV.drag = { type: 'grip', i: gi, moved: false, sx, sy }; drawIV(); return; }
     const i = hitHandle(pts, sx, sy, e.pointerType === 'mouse' ? 10 : 18);
-    if (i >= 0) { S.sel = i; pushHist(); IV.drag = { type: 'pt', i, moved: false }; drawIV(); return; }
-    S.sel = -1;
+    if (i >= 0) { S.sel = i; IV.gripSel = -1; pushHist(); IV.drag = { type: 'pt', i, moved: false, sx, sy }; drawIV(); return; }
+    S.sel = -1; IV.gripSel = -1;
   }
   IV.drag = { type: 'pan', sx, sy, ox: IV.ox, oy: IV.oy };
   drawIV();
@@ -386,48 +434,153 @@ IV.canvas.addEventListener('pointermove', e => {
     drawIV(); return;
   }
   const dr = IV.drag; if (!dr) return;
-  if (dr.type === 'pan') { IV.ox = dr.ox + sx - dr.sx; IV.oy = dr.oy + sy - dr.sy; drawIV(); }
+  if (dr.sx != null && Math.hypot(sx - dr.sx, sy - dr.sy) > 6) { clearTimeout(IV.lp); if (dr.click) dr.click = false; }
+  if (dr.type === 'pan') { if (dr.click) return; IV.ox = dr.ox + sx - dr.sx; IV.oy = dr.oy + sy - dr.sy; drawIV(); }
   else if (dr.type === 'handle') {
     const p = toI(sx, sy);
     const pts = S.scaleMode === 'mat' ? S.matPts : S.linePts;
     pts[dr.i] = [p[0] + dr.off[0], p[1] + dr.off[1]];
     drawIV();
   } else if (dr.type === 'pt') {
-    const p = toI(sx, sy);
-    S.outline[dr.i] = i2o(p[0], p[1]); dr.moved = true;
+    const p = toI(sx, sy), v = S.outline[dr.i], q = i2o(p[0], p[1]);
+    v[0] = q[0]; v[1] = q[1]; dr.moved = true;   // keeps the arc data of the segment after it
+    drawIV();
+  } else if (dr.type === 'grip') {
+    const p = toI(sx, sy), n = S.outline.length;
+    SH.setGrip(S.outline[dr.i], S.outline[(dr.i + 1) % n], i2o(p[0], p[1])); dr.moved = true;
     drawIV();
   }
 });
+// rubber band while drawing
+IV.canvas.addEventListener('pointermove', e => {
+  if (!(S.step === 3 && S.draft) || IV.ptrs.size > 1) return;
+  IV.hover = evPos(e); drawIV();
+});
+IV.canvas.addEventListener('pointerleave', () => { if (S.draft) { IV.hover = null; drawIV(); } });
 function endPtr(e) {
   IV.ptrs.delete(e.pointerId);
   if (IV.ptrs.size < 2) IV.pinch = null;
-  if (IV.drag && IV.drag.type === 'pt') { if (!IV.drag.moved) S.hist.pop(); else outlineChanged(); }
+  clearTimeout(IV.lp);
+  const dr = IV.drag;
+  if (dr && (dr.type === 'pt' || dr.type === 'grip')) { if (!dr.moved) S.hist.pop(); else outlineChanged(); }
+  if (dr && dr.type === 'pan' && dr.click && S.step === 3 && S.draft && e.type === 'pointerup') draftClick(dr.sx, dr.sy);
   IV.drag = null;
 }
 IV.canvas.addEventListener('pointerup', endPtr);
 IV.canvas.addEventListener('pointercancel', endPtr);
 IV.canvas.addEventListener('wheel', e => { e.preventDefault(); const [sx, sy] = evPos(e); ivZoom(Math.pow(1.0015, -e.deltaY), sx, sy); }, { passive: false });
-IV.canvas.addEventListener('dblclick', e => { if (S.step !== 3 || !S.outline || S.tapMode) return; const [sx, sy] = evPos(e); insertPointAt(sx, sy); });
-function insertPointAt(sx, sy) {
-  const pts = S.outline.map(p => toS(...o2i(p)));
-  let best = -1, bd = 16, bq = null;
-  for (let i = 0; i < pts.length; i++) {
-    const a = pts[i], b = pts[(i + 1) % pts.length];
-    const dx = b[0] - a[0], dy = b[1] - a[1], L2 = dx * dx + dy * dy || 1;
-    let t = ((sx - a[0]) * dx + (sy - a[1]) * dy) / L2; t = Math.max(0, Math.min(1, t));
-    const q = [a[0] + t * dx, a[1] + t * dy], d = Math.hypot(q[0] - sx, q[1] - sy);
-    if (d < bd) { bd = d; best = i; bq = q; }
+IV.canvas.addEventListener('dblclick', e => {
+  if (S.step !== 3) return;
+  if (S.draft) { closeDraft(); return; }
+  if (!S.outline || (S.tapMode && S.tr.method !== 'draw')) return;
+  const [sx, sy] = evPos(e); insertPointAt(sx, sy);
+});
+// the outline segment nearest a screen point (within px), with the point on it in outline mm
+function nearestSegment(sx, sy, px) {
+  const sp = toI(sx, sy), q = i2o(sp[0], sp[1]);
+  let best = null;
+  for (let i = 0; i < S.outline.length; i++) {
+    const h = SH.closestOnSegment(S.outline, i, q, 0.05);
+    if (!best || h.d < best.d) best = Object.assign({ i }, h);
   }
-  if (best < 0) return;
+  if (!best) return null;
+  const s = toS(...o2i(best.p));   // measure the miss on screen
+  return Math.hypot(s[0] - sx, s[1] - sy) <= px ? best : null;
+}
+function insertPointAt(sx, sy) {
+  const h = nearestSegment(sx, sy, 16);
+  if (!h) return;
   pushHist();
-  const p = toI(bq[0], bq[1]);
-  S.outline.splice(best + 1, 0, i2o(p[0], p[1]));
-  S.sel = best + 1;
+  S.sel = SH.split(S.outline, h.i, h.t, h.p);
   outlineChanged();
 }
+function hitGrip(sx, sy, r) {
+  if (!S.outline) return -1;
+  let best = -1, bd = r;
+  S.outline.forEach((p, i) => {
+    if (!SH.isArc(p)) return;
+    const g = toS(...o2i(SH.grip(p, S.outline[(i + 1) % S.outline.length]))), d = Math.hypot(g[0] - sx, g[1] - sy);
+    if (d < bd) { bd = d; best = i; }
+  });
+  return best;
+}
+
+/* ---- right-click (or long-press) menu for a segment: straight line <-> arc */
+function closeCtx() { const m = $('ctxMenu'); if (!m.hidden) { m.hidden = true; m.innerHTML = ''; IV.segHot = -1; drawIV(); } }
+function openSegMenu(cx, cy, sx, sy) {
+  if (!(S.step === 3 && S.outline && !S.draft)) return false;
+  const h = nearestSegment(sx, sy, 14);
+  if (!h) return false;
+  const m = $('ctxMenu'); m.innerHTML = '';
+  const item = (text, fn) => { const b = document.createElement('button'); b.type = 'button'; b.setAttribute('role', 'menuitem'); b.textContent = text; b.addEventListener('click', () => { closeCtx(); fn(); }); m.appendChild(b); return b; };
+  const arc = SH.isArc(S.outline[h.i]);
+  const first = arc
+    ? item('Convert arc to a line segment', () => { pushHist(); SH.toLine(S.outline, h.i); IV.gripSel = -1; outlineChanged(); })
+    : item('Convert segment to an arc', () => { pushHist(); SH.toArc(S.outline, h.i); IV.gripSel = h.i; S.sel = -1; outlineChanged(); toast('Drag the round grip to shape the arc.'); });
+  const sep = document.createElement('div'); sep.className = 'sep'; m.appendChild(sep);
+  item('Add a point here', () => { pushHist(); S.sel = SH.split(S.outline, h.i, h.t, h.p); outlineChanged(); });
+  IV.segHot = h.i; drawIV();
+  m.hidden = false;
+  const r = m.getBoundingClientRect();
+  m.style.left = Math.min(cx, innerWidth - r.width - 8) + 'px';
+  m.style.top = Math.min(cy, innerHeight - r.height - 8) + 'px';
+  first.focus();
+  return true;
+}
+IV.canvas.addEventListener('contextmenu', e => {
+  if (S.step !== 3) return;
+  e.preventDefault();
+  const [sx, sy] = evPos(e);
+  if (!openSegMenu(e.clientX, e.clientY, sx, sy)) closeCtx();
+});
+document.addEventListener('pointerdown', e => { if (!$('ctxMenu').hidden && !$('ctxMenu').contains(e.target)) closeCtx(); }, true);
+window.addEventListener('blur', closeCtx);
+
+/* ---- polygon tool: trace the tool by hand */
+function startDraft() {
+  S.draft = []; S.sel = -1; IV.gripSel = -1; IV.hover = null;
+  status('outlineStatus', '');
+  syncTraceUI(); drawIV();
+}
+function draftClick(sx, sy) {
+  const p = toI(sx, sy), q = i2o(p[0], p[1]);
+  if (S.draft.length >= 3) {
+    const f = toS(...o2i(S.draft[0]));
+    if (Math.hypot(f[0] - sx, f[1] - sy) < 14) { closeDraft(); return; }
+  }
+  const last = S.draft[S.draft.length - 1];
+  if (last) { const l = toS(...o2i(last)); if (Math.hypot(l[0] - sx, l[1] - sy) < 3) return; } // ignore a double click's second press
+  S.draft.push(q);
+  updateStageChrome(); drawIV();
+}
+function closeDraft() {
+  if (!S.draft) return;
+  if (S.draft.length < 3 || !SH.valid(S.draft)) { status('outlineStatus', 'Place at least three points around the tool, then close the shape.', 'err'); return; }
+  pushHist();
+  S.outline = S.draft; S.draft = null; S.sel = -1; IV.hover = null;
+  S.segInfo = null; S.aiInfo = null;
+  S.maxStep = Math.max(S.maxStep, 3);
+  status('outlineStatus', 'Shape closed. Drag points to adjust it. Right-click (or long-press) an edge to turn it into an arc.', 'ok');
+  syncTraceUI(); outlineChanged(true);
+}
+function cancelDraft() {
+  if (!S.draft) return;
+  S.draft = null; IV.hover = null;
+  if (!S.outline) { S.draft = []; }
+  syncTraceUI(); updateStageChrome(); drawIV();
+}
+$('btnDrawClose').addEventListener('click', closeDraft);
+$('btnDrawNew').addEventListener('click', startDraft);
 window.addEventListener('keydown', e => {
   const tag = (document.activeElement && document.activeElement.tagName) || '';
   if (/INPUT|SELECT|TEXTAREA/.test(tag)) return;
+  if (e.key === 'Escape' && !$('ctxMenu').hidden) { closeCtx(); return; }
+  if (S.step === 3 && S.draft) {
+    if (e.key === 'Enter') { e.preventDefault(); closeDraft(); }
+    else if (e.key === 'Escape' && S.outline) { e.preventDefault(); cancelDraft(); }
+    else if (e.key === 'Backspace' || e.key === 'Delete' || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z')) { e.preventDefault(); S.draft.pop(); updateStageChrome(); drawIV(); }
+    return;
+  }
   if (S.step === 3 && (e.key === 'Delete' || e.key === 'Backspace') && S.sel >= 0) { e.preventDefault(); deletePoint(); }
   if (S.step === 3 && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); }
   if (S.step === 4 && S.view === 'layout' && (e.key === 'Delete' || e.key === 'Backspace') && S.notchSel >= 0) { e.preventDefault(); removeNotch(S.notchSel); }
@@ -534,6 +687,11 @@ async function applyScale() {
       S.hist = []; S.sel = -1; S.tr.points = [];
     });
     const gen = S.gen;
+    if (S.tr.method === 'draw') {
+      busy(false); S.outline = null; S.hist = [];
+      S.maxStep = Math.max(S.maxStep, 3); goStep(3); startDraft();
+      return;
+    }
     const ok = await runTrace();
     if (gen !== S.gen || ok === null) return;
     busy(false);
@@ -673,10 +831,15 @@ async function aiSegment(seg) {
   return m;
 }
 function pushHist() { if (S.outline) { S.hist.push(S.outline.map(p => p.slice())); if (S.hist.length > 60) S.hist.shift(); } }
-function undo() { if (!S.hist.length) return; S.outline = S.hist.pop(); S.sel = -1; outlineChanged(); }
+function undo() {
+  if (S.draft) { S.draft.pop(); updateStageChrome(); drawIV(); return; }
+  if (!S.hist.length) return; S.outline = S.hist.pop(); S.sel = -1; IV.gripSel = -1; outlineChanged();
+}
+// plain points for everything that measures or builds (arcs become short segments)
+function flatOutline() { return S.outline ? SH.flatten(S.outline) : null; }
 function deletePoint() {
   if (S.sel < 0 || !S.outline || S.outline.length <= 3) return;
-  pushHist(); S.outline.splice(S.sel, 1); S.sel = Math.min(S.sel, S.outline.length - 1); outlineChanged();
+  pushHist(); SH.remove(S.outline, S.sel); S.sel = Math.min(S.sel, S.outline.length - 1); IV.gripSel = -1; outlineChanged();
 }
 function outlineChanged(fresh) {
   S.result = S.result && fresh ? null : S.result;
@@ -685,11 +848,11 @@ function outlineChanged(fresh) {
 function renderOutlineSpec() {
   const el = $('outlineSpec'); el.innerHTML = '';
   if (!S.outline || !S.prep) return;
-  const bb = K.ringBBox(S.outline);
+  const flat = flatOutline(), bb = K.ringBBox(flat), arcs = SH.arcCount(S.outline);
   const rows = [
     ['Tool size', fmt(bb.x1 - bb.x0) + ' × ' + fmt(bb.y1 - bb.y0) + ' mm'],
-    ['Area', fmt(Math.abs(K.ringArea(S.outline)) / 100) + ' cm²'],
-    ['Outline points', String(S.outline.length)],
+    ['Area', fmt(Math.abs(K.ringArea(flat)) / 100) + ' cm²'],
+    ['Outline points', String(S.outline.length) + (arcs ? ' (' + arcs + (arcs === 1 ? ' arc)' : ' arcs)') : '')],
     ['Photo resolution', fmt(1 / S.prep.mmPerPx, 1) + ' px/mm'],
   ];
   if (S.matFit) rows.push(['Mat fit', '±' + S.matFit.rmsMm.toFixed(2) + ' mm, ' + S.matFit.used + ' tags' + (S.matFit.lens ? ', lens corrected' : '')]);
@@ -705,7 +868,17 @@ $('tapMode').addEventListener('change', e => { S.tapMode = e.target.checked; upd
 $('btnRedetect').addEventListener('click', () => { S.seed = null; S.threshold = +$('thr').value; retrace(); });
 $('traceSeg').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b || b.dataset.method === S.tr.method) return;
-  S.tr.method = b.dataset.method; syncTraceUI(); retrace();
+  const was = S.tr.method;
+  S.tr.method = b.dataset.method;
+  if (S.tr.method === 'draw') {
+    // keep the current outline to edit by hand; draw from scratch if there is none
+    S.tapMode = false; $('tapMode').checked = false;
+    if (!S.outline) startDraft(); else { syncTraceUI(); status('outlineStatus', 'Edit the outline by hand, or click “Draw a new outline”.', ''); }
+    return;
+  }
+  if (S.draft) { S.draft = null; IV.hover = null; }
+  syncTraceUI(); retrace();
+  if (was === 'draw' && S.outline) toast('Traced automatically. Undo brings back your hand-drawn outline.');
 });
 $('tapSeg').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; S.tr.tapLabel = +b.dataset.label; syncTraceUI(); });
 $('btnClearTaps').addEventListener('click', () => { S.tr.points = []; S.seed = null; retrace(); });
@@ -718,6 +891,14 @@ $('shadowOn').addEventListener('change', e => {
 function syncTraceUI() {
   [...$('traceSeg').children].forEach(b => b.classList.toggle('on', b.dataset.method === S.tr.method));
   [...$('tapSeg').children].forEach(b => b.classList.toggle('on', +b.dataset.label === S.tr.tapLabel));
+  const draw = S.tr.method === 'draw';
+  $('autoOpts').style.display = draw ? 'none' : '';
+  $('drawOpts').style.display = draw ? '' : 'none';
+  $('btnDrawClose').style.display = S.draft ? '' : 'none';
+  $('btnDrawNew').style.display = S.draft ? 'none' : '';
+  $('drawHint').textContent = S.draft
+    ? 'Click around the edge of the tool to place points. Click the first point, double-click, or press Enter to close the shape. Backspace removes the last point; drag to pan, scroll to zoom.'
+    : 'Drag points to adjust the outline. Right-click (or long-press) an edge to turn it into an arc, drag its round grip to shape it, and right-click it again to make it straight.';
   $('aiOpts').style.display = S.tr.method === 'ai' ? '' : 'none';
   $('stdOpts').style.display = S.tr.method === 'ai' ? 'none' : '';
   $('tapModeLabel').textContent = S.tr.method === 'ai' ? 'Tap to add AI hints' : 'Tap the tool to select it';
@@ -729,7 +910,7 @@ $('btnDelPt').addEventListener('click', deletePoint);
 $('btnSmooth').addEventListener('click', () => {
   if (!S.outline) return;
   pushHist();
-  S.outline = K.simplifyRing(K.smoothRing(K.resampleRing(S.outline, 0.8), 2), 0.12);
+  S.outline = K.simplifyRing(K.smoothRing(K.resampleRing(flatOutline(), 0.8), 2), 0.12); // arcs become plain points
   S.sel = -1; outlineChanged();
 });
 $('btnToDesign').addEventListener('click', () => { S.maxStep = Math.max(S.maxStep, 4); S.rotDone = false; goStep(4); });
@@ -745,16 +926,17 @@ function principalAngle(r) {
 }
 function normDeg(a) { a = ((a + 180) % 360 + 360) % 360 - 180; return Math.round(a); }
 function straighten() {
-  const th = principalAngle(S.outline);
+  const th = principalAngle(flatOutline());
   S.rot = normDeg(S.d.mode === 'vertical' ? 90 - th : -th);
 }
 // notch positions are stored in the outline's own frame (photo mm), so they stay put when the outline is rotated
+function outlineCentroid() { return centroidOf(flatOutline()); }
 function toDesign(p) {
-  const c = centroidOf(S.outline), a = S.rot * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a);
+  const c = outlineCentroid(), a = S.rot * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a);
   const x = p[0] - c[0], y = p[1] - c[1]; return [x * ca - y * sa, x * sa + y * ca];
 }
 function fromDesign(q) {
-  const c = centroidOf(S.outline), a = -S.rot * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a);
+  const c = outlineCentroid(), a = -S.rot * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a);
   return [c[0] + q[0] * ca - q[1] * sa, c[1] + q[0] * sa + q[1] * ca];
 }
 function resetNotches() { S.d.notches = [{ at: null, d: S.d.notchD }]; S.notchSel = -1; }
@@ -810,8 +992,8 @@ function addNotchAt(q) { // q in the design (layout minus shift) frame, or null 
 }
 $('btnAddNotch').addEventListener('click', () => { addNotchAt(null); if (S.view !== 'layout') setView('layout'); });
 function designOutline() {
-  const c = centroidOf(S.outline), a = S.rot * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a);
-  return S.outline.map(p => { const x = p[0] - c[0], y = p[1] - c[1]; return [x * ca - y * sa, x * sa + y * ca]; });
+  const flat = flatOutline(), c = centroidOf(flat), a = S.rot * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a);
+  return flat.map(p => { const x = p[0] - c[0], y = p[1] - c[1]; return [x * ca - y * sa, x * sa + y * ca]; });
 }
 function renderMounts() {
   const box = $('mounts'); box.innerHTML = '';
@@ -1494,7 +1676,7 @@ function resetState() {
     maxStep: 1, example: false, src: null, srcCanvas: null,
     scaleMode: 'mat', paper: 'letter', matPts: null, linePts: null, matDet: null, matManual: false, matFit: null, needDetect: false,
     prep: null, workCanvas: null, threshold: null, seed: null, segInfo: null, aiInfo: null, work: null,
-    outline: null, hist: [], sel: -1, tapMode: false, rot: 0, rotDone: false, result: null, notchSel: -1,
+    outline: null, draft: null, hist: [], sel: -1, tapMode: false, rot: 0, rotDone: false, result: null, notchSel: -1,
   });
   const imageId = S.tr.imageId || 0;
   S.d = JSON.parse(JSON.stringify(DEF.d));

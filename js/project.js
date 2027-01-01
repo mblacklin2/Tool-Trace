@@ -15,7 +15,8 @@
  *                 "measDx": "", "measDy": "", "measUnit": "mm"|"in", "matManual": false,
  *                 "matFit": { "rmsMm", "used", "total", "lens" } | null },
  *     "trace":  { "method", "refine", "shadows", "threshold", "seed", "points": [[x,y,label]], "tapLabel" },
- *     "outline": [[x,y], …]   (mm, in the rectified photo frame),
+ *     "outline": [[x,y] | [x,y,u,v], …]   (mm, in the rectified photo frame; [x,y,u,v] = the
+ *                 segment after this vertex is an arc through its grip, see js/shape.js),
  *     "rot": 0, "design": { …holder settings… }
  *   }
  *
@@ -98,7 +99,8 @@
         matFit: st.matFit ? { rmsMm: st.matFit.rmsMm, used: st.matFit.used, total: st.matFit.total, lens: !!st.matFit.lens } : null,
       },
       trace: { method: st.tr.method, refine: st.tr.refine, shadows: st.tr.shadows, threshold: st.threshold, seed: st.seed, points: st.tr.points, tapLabel: st.tr.tapLabel },
-      outline: st.outline ? st.outline.map(p => [r4(p[0]), r4(p[1])]) : null,
+      // a vertex is [x, y], or [x, y, u, v] when the segment after it is an arc (see js/shape.js)
+      outline: st.outline ? st.outline.map(p => p.length >= 4 ? [r4(p[0]), r4(p[1]), r4(p[2]), r4(p[3])] : [r4(p[0]), r4(p[1])]) : null,
       rot: st.rot,
       design: st.d,
     };
@@ -114,6 +116,8 @@
 
     const outline = pts(j.outline, 0, 5000);
     if (!outline || outline.length < 3 || outline.length > MAX_POINTS) throw new Error('The outline in this design file is missing or damaged.');
+    // keep arc segments: [x, y, u, v] with the grip in the segment frame (bounded like js/shape.js)
+    j.outline.forEach((p, i) => { if (p.length >= 4 && fin(p[2]) && fin(p[3]) && Math.abs(p[2]) <= 5 && Math.abs(p[3]) <= 6) outline[i].push(+p[2], +p[3]); });
 
     const images = j.images || {};
     const source = dataURL(images.source, 'photo');
@@ -140,7 +144,7 @@
 
     const t = j.trace || {};
     const trace = {
-      method: t.method === 'ai' ? 'ai' : 'standard',
+      method: t.method === 'ai' || t.method === 'draw' ? t.method : 'standard',
       refine: t.refine !== false, shadows: t.shadows !== false,
       threshold: fin(t.threshold) ? Math.min(300, Math.max(1, t.threshold)) : null,
       seed: pts(t.seed ? [t.seed] : null, 1, 1e5) ? [+t.seed[0], +t.seed[1]] : null,

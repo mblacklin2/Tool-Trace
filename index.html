@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/app.css?v=r12">
+<link rel="stylesheet" href="css/app.css?v=r13">
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
 </head>
 <body>
@@ -162,11 +162,20 @@
       </div>
       <dl class="spec" id="outlineSpec"></dl>
       <div class="group">
-        <h3>Automatic trace</h3>
+        <h3>Trace</h3>
         <div class="seg" id="traceSeg">
           <button data-method="standard" class="on">Standard</button>
           <button data-method="ai">AI (SlimSAM)</button>
+          <button data-method="draw">Draw</button>
         </div>
+        <div id="drawOpts" style="display:none">
+          <p class="hint" id="drawHint"></p>
+          <div class="row">
+            <button class="btn" id="btnDrawClose" type="button">Close the shape</button>
+            <button class="btn" id="btnDrawNew" type="button">Draw a new outline</button>
+          </div>
+        </div>
+        <div id="autoOpts">
         <p class="hint" id="aiNote">The AI trace downloads a ~25 MB model the first time (then it’s cached) and works best on busy backgrounds or low-contrast tools. It runs in your browser; the photo isn’t uploaded.</p>
         <label class="toggle"><span>Snap edges to the photo (sub-pixel)</span><input type="checkbox" id="refineOn" checked></label>
         <label class="toggle"><span>Ignore soft shadows</span><input type="checkbox" id="shadowOn" checked></label>
@@ -184,6 +193,7 @@
           <button class="btn" id="btnClearTaps">Clear taps</button>
         </div>
         <div class="row"><button class="btn" id="btnRedetect">Trace again</button></div>
+        </div>
         <p class="status" id="outlineStatus"></p>
       </div>
       <div class="group">
@@ -192,6 +202,7 @@
           <li>Drag a point to move it.</li>
           <li>Double-click (or double-tap) an edge to add a point.</li>
           <li>Click a point and press Delete to remove it.</li>
+          <li>Right-click (or long-press) an edge to turn it into an arc, then drag the round grip to shape it. Right-click the arc again to make it straight.</li>
         </ul>
         <div class="row">
           <button class="btn" id="btnUndo">Undo</button>
@@ -389,16 +400,18 @@
   </div>
 </dialog>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
+<div class="ctxmenu" id="ctxMenu" role="menu" hidden></div>
 <footer class="foot">
   Tool-Trace runs entirely in your browser. Compatible with the <a href="https://multiboard.io">Multiboard</a> 25 mm grid system; not affiliated with Multiboard. Mount profiles: Multiconnect receiver as published by DavidD and QuackWorks; Multipoint uses the community “Multipoint Beta” profile and the octagon snap is modelled on a community push-fit snap, so print the fit-test coupon first. IKEA SKÅDIS slot sizes are community measurements; not affiliated with IKEA. AI trace: <a href="https://huggingface.co/Xenova/slimsam-77-uniform">SlimSAM</a> via <a href="https://github.com/huggingface/transformers.js">Transformers.js</a>. <a href="NOTICE.md">Credits &amp; licences</a>.
 </footer>
 
-<script>window.TT_VERSION = 'r12';</script>
-<script src="js/kernel.js?v=r12"></script>
-<script src="js/builder.js?v=r12"></script>
-<script src="js/tags.js?v=r12"></script>
-<script src="js/vision.js?v=r12"></script>
-<script src="js/project.js?v=r12"></script>
-<script src="js/app.js?v=r12"></script>
+<script>window.TT_VERSION = 'r13';</script>
+<script src="js/kernel.js?v=r13"></script>
+<script src="js/builder.js?v=r13"></script>
+<script src="js/tags.js?v=r13"></script>
+<script src="js/vision.js?v=r13"></script>
+<script src="js/shape.js?v=r13"></script>
+<script src="js/project.js?v=r13"></script>
+<script src="js/app.js?v=r13"></script>
 </body>
 </html>

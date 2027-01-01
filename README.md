@@ -42,6 +42,17 @@ edge and stay attached to the tool when the outline is rotated.
 The calibration mat's bottom scale reads 100 mm above the line and 4 in below it. Measured marker distances and
 reference-line lengths can be typed in millimetres or inches.
 
+## Outline editing (step 3)
+
+Trace methods: Standard (in-browser vision), AI (SlimSAM), or **Draw**: click around the tool to place the
+vertices of a polygon and click the first point (or double-click, or press Enter) to close it. Backspace removes
+the last point while drawing; dragging pans. Any outline, traced or drawn, can be edited: drag vertices,
+double-click an edge to add a vertex, select one and press Delete. **Right-click (or long-press) a segment** to
+convert it to an arc; drag the arc's round grip to shape it (the arc passes through the grip, and the grip is stored
+relative to the segment so it follows its end points). Right-click an arc to turn it back into a straight segment.
+Arcs are kept in design files as `[x, y, u, v]` vertices (`js/shape.js`) and flattened to short segments
+(0.05 mm chord error) for measuring and building.
+
 ## Design files (.tooltrace)
 
 “Save design” downloads a `.tooltrace` file; “Open design” (or dropping the file on the workspace) restores it, ready
@@ -77,6 +88,7 @@ js/builder.js         holder + mount geometry
 js/tags.js            calibration tag dictionary, mat layout, tag detector, least-squares homography + lens fit
 js/vision.js          mat detection, rectification, segmentation, edge refinement, mat PDF
 js/project.js         .tooltrace design file: pack and validate
+js/shape.js           outline polygons with arc segments
 js/app.js             UI, image editor, WebGL preview
 js/geom-worker.js     geometry Web Worker
 js/sam-worker.js      AI segmentation module worker (SlimSAM via Transformers.js)
@@ -95,6 +107,7 @@ node tests/test_stress.js 7 120   # randomised outlines and parameters
 node tests/test_vision.js         # marker detection + scale on synthetic photos
 node tests/test_tags.js           # tag mat: detection, occlusion, perspective, lens distortion
 node tests/test_project.js        # .tooltrace design files, multiple finger notches
+node tests/test_shape.js          # outline arcs: grips, flattening, splitting
 node tests/test_trace_accuracy.js # edge accuracy with blur, noise and shadows
 ```
 
