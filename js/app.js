@@ -1125,11 +1125,11 @@ function glInit() {
     void main(){ vec2 q=vec2(vW.x,vW.z)-uO; vec2 g=mod(q+12.5,25.0)-12.5; vec2 a=abs(g);
       float oct=max(max(a.x,a.y),(a.x+a.y)*0.70711); vec2 g2=mod(q,25.0)-12.5; float r2=length(g2);
       vec3 c=uCol; float rim=smoothstep(11.7,12.4,oct); if(oct<11.7) c=uHole; else c=mix(uCol*0.86,uCol,rim);
-      float a=uA; if(oct<11.7||r2<3.75){ c=uHole; a=uA*0.3; } gl_FragColor=vec4(c,a); }`;
+      float al=uA; if(oct<11.7||r2<3.75){ c=uHole; al=uA*0.3; } gl_FragColor=vec4(c,al); }`;
   const FS_BED = `precision ${hp} float; varying vec3 vN; varying vec3 vW; uniform vec3 uCol; uniform vec3 uHole; uniform vec2 uO; uniform float uA;
     void main(){ float s=uO.x>0.0?uO.x:10.0; float S5=uO.x>0.0?uO.x:50.0; vec2 q=vW.xy-vec2(uO.y);
       vec2 g=abs(mod(q+s*0.5,s)-s*0.5); float line=min(g.x,g.y); vec2 g5=abs(mod(q+S5*0.5,S5)-S5*0.5); float l5=min(g5.x,g5.y);
-      vec3 c=uCol; if(line<0.35) c=mix(uCol,uHole,0.35); if(l5<0.5) c=mix(uCol,uHole,0.6); float a=uA; if(line<0.35) a=min(1.0,uA+0.25); gl_FragColor=vec4(c,a); }`;
+      vec3 c=uCol; if(line<0.35) c=mix(uCol,uHole,0.35); if(l5<0.5) c=mix(uCol,uHole,0.6); float al=uA; if(line<0.35) al=min(1.0,uA+0.25); gl_FragColor=vec4(c,al); }`;
   const mk = (fs) => {
     const p = gl.createProgram();
     for (const [type, src] of [[gl.VERTEX_SHADER, VS], [gl.FRAGMENT_SHADER, fs]]) {
@@ -1142,7 +1142,7 @@ function glInit() {
     return { p, aP: gl.getAttribLocation(p, 'aP'), aN: gl.getAttribLocation(p, 'aN'), uM: gl.getUniformLocation(p, 'uM'), uCol: gl.getUniformLocation(p, 'uCol'), uEye: gl.getUniformLocation(p, 'uEye'), uHole: gl.getUniformLocation(p, 'uHole'), uO: gl.getUniformLocation(p, 'uO'), uA: gl.getUniformLocation(p, 'uA') };
   };
   try { G.progs.mesh = mk(FS_MESH); G.progs.board = mk(FS_BOARD); G.progs.bed = mk(FS_BED); }
-  catch (e) { G.gl = null; return false; }
+  catch (e) { console.error('3D preview unavailable:', e && e.message); G.gl = null; return false; }
   return true;
 }
 function buffersFor(pos) {
