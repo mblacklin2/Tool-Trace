@@ -72,6 +72,7 @@ js/geom-worker.js     geometry Web Worker
 js/sam-worker.js      AI segmentation module worker (SlimSAM via Transformers.js)
 assets/               calibration mat PDFs, favicon
 tools/make-mats.js    regenerates the mat PDFs
+tools/stamp.py        stamps a release version on script/style/worker URLs (run before each release)
 tests/                Node test suites (geometry, stress, vision, trace accuracy)
 ```
 

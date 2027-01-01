@@ -594,7 +594,7 @@ function retrace() {
 const AI = { worker: null, seq: 0, pending: new Map(), embedded: 0, files: {}, device: null };
 function aiWorker() {
   if (AI.worker) return AI.worker;
-  const w = new Worker('js/sam-worker.js', { type: 'module' });
+  const w = new Worker('js/sam-worker.js?v=' + encodeURIComponent(window.TT_VERSION || ''), { type: 'module' });
   w.onmessage = e => {
     const m = e.data;
     if (m.type === 'progress') {
@@ -950,7 +950,7 @@ function labelRegions(text, capH) {
 const W = { worker: null, busy: false, pending: null, cb: new Map(), seq: 0 };
 function makeWorker() {
   try {
-    const w = new Worker('js/geom-worker.js');
+    const w = new Worker('js/geom-worker.js?v=' + encodeURIComponent(window.TT_VERSION || ''));
     w.onmessage = e => onJobDone(e.data);
     w.onerror = ev => { if (ev && ev.preventDefault) ev.preventDefault(); W.worker = null; W.busy = false; if (W.inflight) { const j = W.inflight; W.inflight = null; runLocal(j); } };
     W.worker = w;
@@ -1329,7 +1329,7 @@ function drawLayout() {
   const path = (ring) => { c.beginPath(); ring.forEach((p, i) => { const q = P(p[0], p[1]); i ? c.lineTo(q[0], q[1]) : c.moveTo(q[0], q[1]); }); c.closePath(); };
   if (L.view === 'front' && L.back) { path(L.back); c.fillStyle = panel; c.fill(); c.setLineDash([5, 4]); c.strokeStyle = muted; c.stroke(); c.setLineDash([]); }
   path(L.footprint); c.fillStyle = panel; c.fill(); c.strokeStyle = ink; c.lineWidth = 1.5; c.stroke();
-  if (L.view === 'top') { path(L.back); c.fillStyle = muted; c.globalAlpha = 0.35; c.fill(); c.globalAlpha = 1; }
+  if (L.view === 'top' && L.back) { path(L.back); c.fillStyle = muted; c.globalAlpha = 0.35; c.fill(); c.globalAlpha = 1; }
   for (const r of L.pocket) {
     c.beginPath();
     for (const ring of [r.outer, ...r.holes]) ring.forEach((p, i) => { const q = P(p[0], p[1]); i ? c.lineTo(q[0], q[1]) : c.moveTo(q[0], q[1]); });
