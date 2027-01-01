@@ -1369,7 +1369,8 @@ function drawLayout() {
   const bl = P(L.W / 2, L.y0);
   c.fillText(fmt(L.W, 1) + ' mm', bl[0], bl[1] + 22);
   c.textAlign = 'left';
-  if (L.view === 'top') { const t = P(0, 0); c.fillText('board side ↑', t[0], t[1] - 10); }
+  if (L.view === 'top' && L.cells) { const t = P(0, L.y0); c.fillText('front ↓', t[0], t[1] + 22); }
+  else if (L.view === 'top') { const t = P(0, 0); c.fillText('board side ↑', t[0], t[1] - 10); }
   else { const t = P(L.W, L.y1); c.fillText(fmt(L.y1, 1) + ' mm tall', t[0] + 8, t[1] + 12); }
 }
 // notches: drag to move, double-click the pocket edge to add, select + Delete to remove
