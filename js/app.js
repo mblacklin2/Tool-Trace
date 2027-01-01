@@ -788,11 +788,17 @@ function addNotchAt(q) { // q in the design (layout minus shift) frame, or null 
   let at = q ? fromDesign(q) : null;
   const L = S.result && S.result.layout;
   if (!q && L && L.pocket) {
-    // the pocket edge point farthest from the existing notches (frontmost if there are none)
+    // the pocket edge point farthest from the existing notches (frontmost if there are none),
+    // preferring spots where the new notch stays clear of the back plate and the side walls
     const used = (L.notches || []).map(n => [n.x, n.y]);
+    const r = S.d.notchD / 2, fb = K.ringBBox(L.footprint);
+    let top = fb.y1 - 2, bottom = L.grid ? fb.y0 + 2 : -Infinity; // trays may open through the front wall; bins may not
+    if (L.back) top = Math.min(top, K.ringBBox(L.back).y0 - 1);
+    if (L.grid) top = fb.y1 - 4;
+    const clear = p => p[0] - r >= fb.x0 + 2 && p[0] + r <= fb.x1 - 2 && p[1] + r <= top && p[1] - r >= bottom;
     let best = null, bestS = -Infinity;
     for (const reg of L.pocket) for (const p of reg.outer) {
-      const s = used.length ? Math.min(...used.map(u => Math.hypot(p[0] - u[0], p[1] - u[1]))) : -p[1];
+      const s = (used.length ? Math.min(...used.map(u => Math.hypot(p[0] - u[0], p[1] - u[1]))) : -p[1]) - (clear(p) ? 0 : 1e4);
       if (s > bestS) { bestS = s; best = p; }
     }
     if (best) at = fromDesign([best[0] - L.sx, best[1] - L.sy]);
