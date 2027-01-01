@@ -1060,7 +1060,7 @@ function renderResult(err) {
   else if (S.d.mode === 'vertical') rows.push(['Cradle height', fmt(d.cradleHeight, 1) + ' mm']);
   else rows.push(['Tool stand-off', fmt(d.standoff, 1) + ' mm']);
   rows.push(['Back plate', fmt(d.backThickness, 1) + ' mm thick']);
-  rows.push(['Print orientation', r.printRotate === 'backDown' ? 'On its back, no supports' : 'Standing upright, no supports']);
+  rows.push(['Print orientation', r.printRotate === 'backDown' ? 'On its back, no supports' : (S.d.mount === 'skadis' && S.d.skadisStyle === 'hooks') ? 'Standing upright, supports under the hook lips' : 'Standing upright, no supports']);
   if (r.check) rows.push(['Mesh', (r.check.watertight ? 'Watertight' : 'Check in slicer') + ', ' + r.check.triangles.toLocaleString() + ' triangles']);
   for (const [k, v] of rows) { const dt = document.createElement('dt'); dt.textContent = k; const dd = document.createElement('dd'); dd.textContent = v; spec.append(dt, dd); }
   const warns = r.warnings.slice();
