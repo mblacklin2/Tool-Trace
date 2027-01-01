@@ -3,3 +3,6 @@ tests/*.png
 tests/*.pdf
 node_modules/
 .DS_Store
+tools/__pycache__/
+__pycache__/
+tests/case_*.json

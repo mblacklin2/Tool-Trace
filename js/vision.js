@@ -5,6 +5,7 @@
 const VZ = (() => {
 'use strict';
 const KK = (typeof K !== 'undefined') ? K : require('./kernel.js');
+const TGm = (typeof TG !== 'undefined') ? TG : require('./tags.js');
 
 const MATS = {
   letter: { name: 'US Letter', w: 215.9, h: 279.4 },
@@ -177,11 +178,12 @@ function homography(src, dst) { // maps src -> dst
   return [h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7], 1];
 }
 function applyH(H, x, y) { const w = H[6] * x + H[7] * y + H[8]; return [(H[0] * x + H[1] * y + H[2]) / w, (H[3] * x + H[4] * y + H[5]) / w]; }
-function warp(img, Hds, outW, outH) { // Hds maps dst -> src
+function warp(img, Hds, outW, outH) { // Hds maps dst -> src (a 3x3 homography or a function)
   const out = new Uint8ClampedArray(outW * outH * 4);
   const W = img.width, Hh = img.height, d = img.data;
+  const map = typeof Hds === 'function' ? Hds : (x, y) => applyH(Hds, x, y);
   for (let y = 0; y < outH; y++) for (let x = 0; x < outW; x++) {
-    const [sx, sy] = applyH(Hds, x + 0.5, y + 0.5);
+    const [sx, sy] = map(x + 0.5, y + 0.5);
     const fx = sx - 0.5, fy = sy - 0.5;
     let x0 = Math.floor(fx), y0 = Math.floor(fy);
     const ax = fx - x0, ay = fy - y0;
@@ -224,6 +226,78 @@ function rectifyMat(img, pts, spec, opts) {
       }
   }
   return { img: rect, mmPerPx: 1 / pxPerMm, landscape, Wmm, Hmm };
+}
+
+// Rectify using a fitted mat(mm) -> image homography (tag mats). Output frame matches rectifyMat in
+// portrait: the rectangle between the corner-square centres, origin at the top-left centre.
+function rectifyH(img, Hmm, spec, opts) {
+  opts = opts || {};
+  const lens = opts.lens || null;
+  const I = MARK.inset, Wmm = spec.w - 2 * I, Hmm_ = spec.h - 2 * I;
+  // native resolution from the mapped size of the rectangle
+  const c = [[I, I], [spec.w - I, I], [spec.w - I, spec.h - I], [I, spec.h - I]].map(p => TGm.applyH(Hmm, p[0], p[1]));
+  const d = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
+  const native = ((d(c[0], c[1]) + d(c[3], c[2])) / 2 / Wmm + (d(c[0], c[3]) + d(c[1], c[2])) / 2 / Hmm_) / 2;
+  const pxPerMm = opts.pxPerMm || Math.max(3, Math.min(10, native * 0.95, Math.sqrt(8e6 / (Wmm * Hmm_))));
+  const outW = Math.round(Wmm * pxPerMm), outH = Math.round(Hmm_ * pxPerMm);
+  // dst px -> mm -> image
+  const S = [1 / pxPerMm, 0, I, 0, 1 / pxPerMm, I, 0, 0, 1];
+  const Hds = TGm.fitHomography([[0, 0], [1, 0], [1, 1], [0, 1]].map(p => [p[0] * outW, p[1] * outH]),
+    [[I, I], [I + Wmm, I], [I + Wmm, I + Hmm_], [I, I + Hmm_]].map(p => TGm.applyH(Hmm, p[0], p[1])));
+  const rect = warp(img, lens ? (x, y) => lens.dist(applyH(Hds, x, y)) : Hds, outW, outH);
+  // mask the tag band along every edge and the corner squares with the paper colour
+  const bg = borderMedian(rect, 0.06);
+  const band = Math.round((TGm.SIZE / 2 + 3) * pxPerMm), m = Math.round((MARK.size / 2 + 3) * pxPerMm);
+  for (let y = 0; y < outH; y++) for (let x = 0; x < outW; x++) {
+    const inBand = x < band || y < band || x >= outW - band || y >= outH - band;
+    if (!inBand) continue;
+    const o = (y * outW + x) * 4; rect.data[o] = bg[0]; rect.data[o + 1] = bg[1]; rect.data[o + 2] = bg[2];
+  }
+  return { img: rect, mmPerPx: 1 / pxPerMm, landscape: false, Wmm, Hmm: Hmm_, bandMm: TGm.SIZE / 2 + 3 };
+}
+// Find the mat in a photo: ID tags first (v2 mats), else the four corner squares (v1 mats).
+function detectMat(img, key, opts) {
+  opts = opts || {};
+  const spec = MATS[key], c = matCenters(spec);
+  const scaleX = opts.dx ? opts.dx / c.dx : 1, scaleY = opts.dy ? opts.dy / c.dy : 1;
+  let tags = opts.tags;
+  if (!tags) { try { tags = TGm.detectTags(img); } catch (e) { tags = []; } }
+  const pts = opts.squares !== undefined ? opts.squares : detectMarkers(img);
+  let extra = null;
+  if (pts) {
+    const I = MARK.inset;
+    const mm = [[I, I], [spec.w - I, I], [spec.w - I, spec.h - I], [I, spec.h - I]].map(p => [I + (p[0] - I) * scaleX, I + (p[1] - I) * scaleY]);
+    extra = [];
+    // the squares carry no orientation; pair each with whichever mat centre it lies nearest after a tag-only fit
+    const pre = tags.length >= 3 ? TGm.fitMat(key, tags, { scaleX, scaleY }) : null;
+    if (pre) {
+      const pred = mm.map(p => TGm.applyH(pre.H, p[0], p[1]));
+      for (const q of pts) {
+        let bi = 0, bd = Infinity; pred.forEach((p, i) => { const d = Math.hypot(p[0] - q[0], p[1] - q[1]); if (d < bd) { bd = d; bi = i; } });
+        extra.push({ mm: mm[bi], px: q });
+      }
+    }
+  }
+  const fit = tags.length >= 3 ? TGm.fitMat(key, tags, { scaleX, scaleY, imageSize: [img.width, img.height], extra }) : null;
+  if (fit) return { mode: 'tags', fit, tags, pts: TGm.matCentersImage(key, fit.H, fit.lens) };
+  return pts ? { mode: 'squares', pts, tags } : { mode: 'none', pts: null, tags };
+}
+// detect once, fit every paper size, keep the best (most tags used, then lowest error)
+function detectMatAuto(img, preferred, opts) {
+  opts = opts || {};
+  let tags = [];
+  try { tags = TGm.detectTags(img); } catch (e) { tags = []; }
+  const squares = detectMarkers(img);
+  let best = null;
+  for (const key of Object.keys(MATS)) {
+    const o = key === preferred ? opts : {};
+    const r = detectMat(img, key, { ...o, tags, squares });
+    r.key = key;
+    if (r.mode !== 'tags') { if (!best) best = r; continue; }
+    if (!best || best.mode !== 'tags' || r.fit.used > best.fit.used || (r.fit.used === best.fit.used && r.fit.rmsMm < best.fit.rmsMm)) best = r;
+  }
+  if (best && best.mode !== 'tags') best.key = preferred;
+  return best;
 }
 
 /* ---------------------------- segmentation ------------------------------ */
@@ -489,27 +563,45 @@ function ringToMask(ring, prep) {
 
 /* ---------------------------- PDF calibration mat ------------------------ */
 function matPDF(key) {
+  // v2 mat: four solid corner squares (manual fallback) plus ID tags along all four edges
   const spec = MATS[key];
   const pt = mm => mm * 72 / 25.4;
   const Wp = pt(spec.w), Hp = pt(spec.h);
   const Y = mm => (Hp - pt(mm)); // mm from top -> PDF y
   const c = matCenters(spec);
+  const rect = (x, y, w, h) => `${pt(x).toFixed(3)} ${Y(y + h).toFixed(3)} ${pt(w).toFixed(3)} ${pt(h).toFixed(3)} re f\n`;
   let s = '0 g\n';
   for (const [cx, cy] of [[MARK.inset, MARK.inset], [spec.w - MARK.inset, MARK.inset], [spec.w - MARK.inset, spec.h - MARK.inset], [MARK.inset, spec.h - MARK.inset]]) {
     const h2 = MARK.size / 2;
-    s += `${pt(cx - h2).toFixed(3)} ${Y(cy + h2).toFixed(3)} ${pt(MARK.size).toFixed(3)} ${pt(MARK.size).toFixed(3)} re f\n`;
+    s += rect(cx - h2, cy - h2, MARK.size, MARK.size);
   }
-  // 100 mm check bar at the bottom, outside the marker rectangle
-  const bx = (spec.w - 100) / 2, by = spec.h - 9.5;
+  const L = TGm.layout(key);
+  for (const t of L.tags) {
+    const g = TGm.tagModules(t.id), x0 = t.cx - TGm.SIZE / 2, y0 = t.cy - TGm.SIZE / 2, m = TGm.MODULE;
+    for (let r = 0; r < 6; r++) {
+      // merge runs of black modules in a row into one rectangle
+      let k = 0;
+      while (k < 6) {
+        if (!g[r][k]) { k++; continue; }
+        let e = k; while (e + 1 < 6 && g[r][e + 1]) e++;
+        s += rect(x0 + k * m, y0 + r * m, (e - k + 1) * m, m);
+        k = e + 1;
+      }
+    }
+  }
+  // 100 mm check bar in the middle of the bottom edge
+  const bx = (spec.w - 100) / 2, by = spec.h - MARK.inset;
   s += `0.6 w ${pt(bx).toFixed(3)} ${Y(by).toFixed(3)} m ${pt(bx + 100).toFixed(3)} ${Y(by).toFixed(3)} l S\n`;
   for (let k = 0; k <= 10; k++) {
     const x = bx + k * 10, len = k % 5 === 0 ? 3 : 1.6;
     s += `0.4 w ${pt(x).toFixed(3)} ${Y(by).toFixed(3)} m ${pt(x).toFixed(3)} ${Y(by - len).toFixed(3)} l S\n`;
   }
   const txt = (x, y, size, str) => `BT /F1 ${size} Tf ${pt(x).toFixed(3)} ${Y(y).toFixed(3)} Td (${str.replace(/[()\\]/g, m => '\\' + m)}) Tj ET\n`;
-  s += txt(26, 8.5, 9, `Multiboard holder calibration mat - ${spec.name}. Print at 100% / Actual size (no "fit to page").`);
-  s += txt(26, 12.5, 7.5, `Marker centres: ${c.dx.toFixed(1)} x ${c.dy.toFixed(1)} mm. Place the tool flat inside the four squares, on a plain light surface.`);
-  s += txt(bx + 102, by + 0.8, 7, 'must be 100 mm');
+  s += txt(bx + 36, by + 4.2, 7, 'this bar must measure 100 mm');
+  const tx = TGm.layout(key).tags[1].cx + TGm.SIZE / 2 + 4;
+  s += txt(tx, 11.6, 7.5, `Tool-Trace calibration mat v2 - ${spec.name}`);
+  s += txt(tx, 15.2, 6.5, 'Print at 100% / Actual size (not "fit to page").');
+  s += txt(tx, 18.6, 6.5, `Lay the tool flat inside the tags. Marker centres ${c.dx.toFixed(1)} x ${c.dy.toFixed(1)} mm.`);
   const objs = [];
   objs.push('<< /Type /Catalog /Pages 2 0 R >>');
   objs.push('<< /Type /Pages /Kids [3 0 R] /Count 1 >>');
@@ -560,7 +652,7 @@ function zip(files) { // files: [{name, data: Uint8Array}]
 }
 
 return { MATS, MARK, matCenters, downscale, otsu, components, detectMarkers, homography, applyH, warp, rectifyMat,
-  bgDistance, shadowLike, refineOutline, cleanMask, selfIntersects, ringToMask,
+  bgDistance, shadowLike, refineOutline, cleanMask, rectifyH, detectMat, detectMatAuto, selfIntersects, ringToMask,
   borderMedian, boxBlur, morph, fillHoles, prepare, segment, maskToOutline, matPDF, crc32, zip };
 })();
 if (typeof module !== 'undefined') module.exports = VZ;

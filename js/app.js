@@ -18,6 +18,7 @@ const S = {
     pdepth: null, cpct: 50, fit: 0, bolth: 23.0, grid: true, notchOn: true, notchD: 22, notchAt: null,
     barPos: 40, barH: 10, label: '', labelSize: 7,
     flatStyle: 'hooks', standoff: 0, hookCount: 'auto', lipH: 6, seatT: 6, recess: 2, engrave: true,
+    gfUnits: 'auto', gfLip: true, gfMag: false,
   },
   result: null, view: 'board',
 };
@@ -26,6 +27,7 @@ const MOUNT_UI = [
   { id: 'multiconnect', name: 'Multiconnect slot', tag: ['exact', 'published profile'], desc: 'Slides down onto Multiconnect connectors in the board’s large holes. Uses the published Multiconnect receiver profile.' },
   { id: 'rail', name: 'Multipoint Rail', tag: ['beta', 'beta profile'], desc: 'A horizontal channel that slides sideways onto a Multipoint Rail. Same beta profile as the Multipoint slot.' },
   { id: 'bolt', name: 'Big-thread bolts', tag: null, desc: 'Two 23 mm holes on the 25 mm grid for official Multiboard 9 mm Big Thread flat-head bolts. The plate is 3 mm thick there.' },
+  { id: 'gridfinity', name: 'Gridfinity bin', tag: ['exact', '42 mm standard'], desc: 'A drawer bin on the 42 mm Gridfinity grid with a tool-shaped pocket, optional stacking lip and magnet holes. Tray style only; no board mount.' },
   { id: 'pegboard', name: 'Pegboard hooks', tag: null, desc: 'Hooks drop into the board’s small pegboard holes. Needs a gap of 6.25 mm or more behind the tiles. Horizontal cradle only.' },
 ];
 
@@ -101,8 +103,8 @@ function updateStageChrome() {
   if (S.step === 4) {
     if (S.result && S.result.dims) {
       const d = S.result.dims;
-      chip(fmt(d.width, 0) + ' × ' + fmt(d.height, 0) + ' mm on the board');
-      chip(d.gridW + ' × ' + d.gridH + ' cells');
+      if (d.gridfinity) { chip('Gridfinity ' + d.gridW + ' × ' + d.gridH + ' × ' + d.units + 'u'); chip(fmt(d.width, 1) + ' × ' + fmt(d.height, 1) + ' mm'); }
+      else { chip(fmt(d.width, 0) + ' × ' + fmt(d.height, 0) + ' mm on the board'); chip(d.gridW + ' × ' + d.gridH + ' cells'); }
       const c = S.result.check;
       if (c) chip(c.watertight ? 'Watertight mesh' : 'Mesh has ' + (c.openEdges + c.nonManifold) + ' bad edges', c.watertight ? 'good' : 'warn');
     }
@@ -162,6 +164,10 @@ function makeExamplePhoto() {
   const M = VZ.MARK;
   for (const [cx, cy] of [[M.inset, M.inset], [spec.w - M.inset, M.inset], [spec.w - M.inset, spec.h - M.inset], [M.inset, spec.h - M.inset]])
     m.fillRect((cx - M.size / 2) * ppm, (cy - M.size / 2) * ppm, M.size * ppm, M.size * ppm);
+  for (const t of TG.layout('letter').tags) {
+    const g = TG.tagModules(t.id), x0 = t.cx - TG.SIZE / 2, y0 = t.cy - TG.SIZE / 2;
+    for (let r = 0; r < 6; r++) for (let k = 0; k < 6; k++) if (g[r][k]) m.fillRect((x0 + k * TG.MODULE) * ppm, (y0 + r * TG.MODULE) * ppm, TG.MODULE * ppm + 0.5, TG.MODULE * ppm + 0.5);
+  }
   // combination wrench, drawn in mm
   const tool = document.createElement('canvas'); tool.width = mw; tool.height = mh;
   const t = tool.getContext('2d');
@@ -252,6 +258,14 @@ function drawIV() {
   c.imageSmoothingQuality = 'high';
   c.drawImage(IV.img, IV.ox, IV.oy, IV.img.width * IV.k, IV.img.height * IV.k);
   const accent = cssVar('--accent') || '#d9480f';
+  if (S.step === 2 && S.scaleMode === 'mat' && S.matDet && S.matDet.mode === 'tags' && !S.matManual) {
+    const used = new Set(S.matDet.fit.pairs.map(p => p.id));
+    for (const t of S.matDet.tags) {
+      const p = t.corners.map(q => toS(q[0], q[1]));
+      c.strokeStyle = used.has(t.id) ? (cssVar('--good') || '#2b8a3e') : (cssVar('--warn') || '#b35c00'); c.lineWidth = 2;
+      c.beginPath(); p.forEach((q, i) => i ? c.lineTo(q[0], q[1]) : c.moveTo(q[0], q[1])); c.closePath(); c.stroke();
+    }
+  }
   if (S.step === 2 && S.scaleMode === 'mat' && S.matPts) {
     const p = S.matPts.map(q => toS(q[0], q[1]));
     c.strokeStyle = accent; c.lineWidth = 1.5; c.setLineDash([6, 5]);
@@ -324,7 +338,11 @@ IV.canvas.addEventListener('pointerdown', e => {
   if (S.step === 2) {
     const pts = S.scaleMode === 'mat' ? S.matPts : S.linePts;
     const i = pts ? hitHandle(pts, sx, sy, 28) : -1;
-    if (i >= 0) { IV.drag = { type: 'handle', i, off: [pts[i][0] - toI(sx, sy)[0], pts[i][1] - toI(sx, sy)[1]] }; return; }
+    if (i >= 0) {
+      IV.drag = { type: 'handle', i, off: [pts[i][0] - toI(sx, sy)[0], pts[i][1] - toI(sx, sy)[1]] };
+      if (S.scaleMode === 'mat' && S.matDet && S.matDet.mode === 'tags' && !S.matManual) { S.matManual = true; status('detectStatus', 'Using your crosshairs instead of the tags. Click “Find the markers again” to go back to the tags.', ''); }
+      return;
+    }
   }
   if (S.step === 3 && S.outline) {
     const now = performance.now();
@@ -411,8 +429,17 @@ window.addEventListener('keydown', e => {
 function autoDetect() {
   if (!S.src) return;
   if (S.scaleMode === 'line') { defaultLine(); drawIV(); return; }
-  const pts = VZ.detectMarkers(S.src);
-  if (pts) { S.matPts = pts; status('detectStatus', 'Found all four markers.', 'ok'); }
+  const dx = parseFloat($('measDx').value), dy = parseFloat($('measDy').value);
+  const det = VZ.detectMatAuto(S.src, S.paper, { dx: dx > 0 ? dx : undefined, dy: dy > 0 ? dy : undefined });
+  S.matDet = det; S.matManual = false;
+  if (det && det.mode === 'tags' && det.key !== S.paper) { S.paper = det.key; $('paper').value = det.key; $('paper').dispatchEvent(new Event('change')); }
+  const pts = det ? det.pts : null;
+  if (det && det.mode === 'tags') {
+    S.matPts = pts;
+    const f = det.fit;
+    status('detectStatus', `Found ${f.used} of ${f.total} tags on the ${VZ.MATS[det.key].name} mat. Fit error ±${f.rmsMm.toFixed(2)} mm${f.lens ? ', lens distortion corrected' : ''}.`, f.rmsMm < 0.35 ? 'ok' : 'err');
+    if (f.rmsMm >= 0.35) status('detectStatus', `Found ${f.used} of ${f.total} tags, but the fit error is ±${f.rmsMm.toFixed(2)} mm. Check that the mat is lying flat and printed at 100%.`, 'err');
+  } else if (pts) { S.matPts = pts; status('detectStatus', 'Found the four corner squares. (A v2 mat with tags gives better accuracy.)', 'ok'); }
   else {
     const w = S.src.width, h = S.src.height, ix = w * 0.12, iy = h * 0.12;
     S.matPts = [[ix, iy], [w - ix, iy], [w - ix, h - iy], [ix, h - iy]];
@@ -439,6 +466,8 @@ $('paper').addEventListener('change', e => {
   const c = VZ.matCenters(VZ.MATS[S.paper]);
   $('measDx').placeholder = c.dx.toFixed(1); $('measDy').placeholder = c.dy.toFixed(1);
 });
+$('paper').addEventListener('input', () => { if (S.src && S.step === 2) autoDetect(); });
+for (const id of ['measDx', 'measDy']) $(id).addEventListener('change', () => { if (S.src && S.step === 2 && S.scaleMode === 'mat') autoDetect(); });
 $('btnDetect').addEventListener('click', () => { S.matPts = null; autoDetect(); });
 $('refPreset').addEventListener('change', e => { if (e.target.value !== 'custom') $('refLen').value = e.target.value; else $('refLen').focus(); drawIV(); });
 $('refLen').addEventListener('input', () => { $('refPreset').value = 'custom'; drawIV(); });
@@ -453,7 +482,10 @@ async function applyScale() {
       if (S.scaleMode === 'mat') {
         const spec = VZ.MATS[S.paper];
         const dx = parseFloat($('measDx').value), dy = parseFloat($('measDy').value);
-        const r = VZ.rectifyMat(S.src, S.matPts, spec, { dx: dx > 0 ? dx : undefined, dy: dy > 0 ? dy : undefined });
+        const useTags = S.matDet && S.matDet.mode === 'tags' && !S.matManual;
+        const r = useTags ? VZ.rectifyH(S.src, S.matDet.fit.H, spec, { lens: S.matDet.fit.lens })
+          : VZ.rectifyMat(S.src, S.matPts, spec, { dx: dx > 0 ? dx : undefined, dy: dy > 0 ? dy : undefined });
+        S.matFit = useTags ? S.matDet.fit : null;
         if (!r) throw new Error('The four crosshairs don’t form a usable rectangle. Check that each one sits on a marker.');
         work = r.img; mmpp = r.mmPerPx;
       } else {
@@ -624,6 +656,7 @@ function renderOutlineSpec() {
     ['Outline points', String(S.outline.length)],
     ['Photo resolution', fmt(1 / S.prep.mmPerPx, 1) + ' px/mm'],
   ];
+  if (S.matFit) rows.push(['Mat fit', '±' + S.matFit.rmsMm.toFixed(2) + ' mm, ' + S.matFit.used + ' tags' + (S.matFit.lens ? ', lens corrected' : '')]);
   for (const [k, v] of rows) { const dt = document.createElement('dt'); dt.textContent = k; const dd = document.createElement('dd'); dd.textContent = v; el.append(dt, dd); }
   $('thrV').textContent = Math.round(S.threshold || 0);
   if (S.segInfo && S.segInfo.touchesBorder) {
@@ -713,6 +746,17 @@ function syncDesignUI() {
   if (!S.rotDone && S.outline) { straighten(); S.rotDone = true; }
   [...$('modeCards').children].forEach(c => c.classList.toggle('on', c.dataset.mode === d.mode));
   if (d.mount === 'pegboard' && !pegOK()) d.mount = 'multipoint';
+  const gf = d.mount === 'gridfinity';
+  if (gf && d.mode !== 'horizontal') { d.mode = 'horizontal'; if (S.outline) straighten(); }
+  [...$('modeCards').children].forEach(c => {
+    const off = gf && c.dataset.mode !== 'horizontal';
+    c.classList.toggle('off', off); c.classList.toggle('on', c.dataset.mode === d.mode);
+    c.title = off ? 'Gridfinity bins are tray style only' : '';
+  });
+  $('gfGroup').style.display = gf ? '' : 'none';
+  $('gfUnits').value = d.gfUnits; $('gfLip').checked = d.gfLip; $('gfMag').checked = d.gfMag;
+  $('gridRow').style.display = gf ? 'none' : '';
+  $('vBoard').textContent = gf ? 'On a baseplate' : 'On the board';
   [...$('flatSeg').children].forEach(b => b.classList.toggle('on', b.dataset.style === d.flatStyle));
   $('hookCount').value = d.hookCount; $('engrave').checked = d.engrave;
   $('flatGroup').style.display = d.mode === 'flat' ? '' : 'none';
@@ -738,6 +782,7 @@ function syncDesignUI() {
 $('modeCards').addEventListener('click', e => {
   const c = e.target.closest('.card'); if (!c) return;
   if (S.d.mode === c.dataset.mode) return;
+  if (S.d.mount === 'gridfinity' && c.dataset.mode !== 'horizontal') return;
   S.d.mode = c.dataset.mode; S.d.notchAt = null;
   if (S.outline) straighten();
   syncDesignUI(); requestBuild();
@@ -746,6 +791,9 @@ $('flatSeg').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b || b.dataset.style === S.d.flatStyle) return;
   S.d.flatStyle = b.dataset.style; syncDesignUI(); requestBuild();
 });
+$('gfUnits').addEventListener('change', e => { S.d.gfUnits = e.target.value; requestBuild(); });
+$('gfLip').addEventListener('change', e => { S.d.gfLip = e.target.checked; requestBuild(); });
+$('gfMag').addEventListener('change', e => { S.d.gfMag = e.target.checked; requestBuild(); });
 $('hookCount').addEventListener('change', e => { S.d.hookCount = e.target.value; requestBuild(); });
 $('engrave').addEventListener('change', e => { S.d.engrave = e.target.checked; requestBuild(); });
 $('thick').addEventListener('input', e => { const v = parseFloat(e.target.value); if (v > 0) { S.d.thickness = Math.min(120, v); $('thickV').textContent = fmt(S.d.thickness) + ' mm'; if (S.d.pdepth == null) { $('pdepth').value = Math.min(60, S.d.thickness); $('pdepthV').textContent = fmt(Math.min(60, S.d.thickness)) + ' mm (auto)'; } requestBuild(); } });
@@ -844,6 +892,7 @@ function currentParams() {
     label: lab,
     flatStyle: d.flatStyle, standoff: d.standoff, hookCount: d.hookCount === 'auto' ? 'auto' : +d.hookCount,
     lipH: d.lipH, lipT: Math.max(3, Math.min(6, d.lipH * 0.6)), seatT: d.seatT, recess: d.recess, engrave: d.engrave,
+    gfUnits: d.gfUnits, gfLip: d.gfLip, gfMagnets: d.gfMag,
   };
 }
 function doBuild() {
@@ -865,6 +914,10 @@ function doBuild() {
 function fileBase() {
   const d = S.d;
   const name = slug(d.label) || 'tool';
+  if (d.mount === 'gridfinity') {
+    const r = S.result && S.result.dims;
+    return `${name}-gridfinity` + (r && r.gridfinity ? `-${r.gridW}x${r.gridH}x${r.units}` : '');
+  }
   return `${name}-holder-${d.mode === 'flat' ? 'flat-' + d.flatStyle : d.mode}-${d.mount}`;
 }
 
@@ -874,6 +927,14 @@ function renderResult(err) {
   spec.innerHTML = ''; wl.innerHTML = '';
   if (err) { const li = document.createElement('li'); li.className = 'note bad'; li.textContent = 'Could not build the holder: ' + err; wl.appendChild(li); return; }
   const r = S.result, d = r.dims;
+  if (d.gridfinity) {
+    const rows = [['Bin size', `${d.gridW} × ${d.gridH} cells, ${d.units}u`], ['Footprint', `${fmt(d.width, 1)} × ${fmt(d.height, 1)} mm`],
+      ['Height', `${fmt(d.units * 7, 0)} mm` + (S.d.gfLip ? ' + 4.4 mm lip' : '')], ['Print orientation', 'Flat on its feet, no supports']];
+    if (r.check) rows.push(['Mesh', (r.check.watertight ? 'Watertight' : 'Check in slicer') + ', ' + r.check.triangles.toLocaleString() + ' triangles']);
+    for (const [k, v] of rows) { const dt = document.createElement('dt'); dt.textContent = k; const dd = document.createElement('dd'); dd.textContent = v; spec.append(dt, dd); }
+    for (const w of r.warnings) { const li = document.createElement('li'); li.className = 'note warn'; li.textContent = w; wl.appendChild(li); }
+    return;
+  }
   const rows = [['Footprint on the board', `${fmt(d.width, 1)} × ${fmt(d.height, 1)} mm`], ['Grid cells', `${fmt(d.gridW, d.gridW % 1 ? 2 : 0)} × ${fmt(d.gridH, d.gridH % 1 ? 2 : 0)}`], ['Sticks out from the board', fmt(d.depth, 1) + ' mm']];
   if (S.d.mode === 'horizontal') rows.push(['Tray height', fmt(d.trayHeight, 1) + ' mm']);
   else if (S.d.mode === 'vertical') rows.push(['Cradle height', fmt(d.cradleHeight, 1) + ' mm']);
@@ -890,6 +951,15 @@ function renderResult(err) {
 function renderPrintNotes() {
   const d = S.d, el = $('printNotes');
   const notes = [];
+  if (d.mount === 'gridfinity') {
+    notes.push('The STL is already oriented for printing: flat on its Gridfinity feet. No supports are needed.');
+    notes.push('Suggested settings: 0.2 mm layers, 2–3 walls, 15% infill, PLA or PETG.');
+    if (d.gfMag) notes.push('Press or glue 6 × 2 mm disc magnets into the holes under each foot.');
+    notes.push('Print the fit-test coupon (a 1×1×2 block) to check the feet in your baseplate and the stacking lip before printing a large bin.');
+    el.innerHTML = '';
+    for (const n of notes) { const p = document.createElement('p'); p.textContent = n; el.appendChild(p); }
+    return;
+  }
   notes.push(d.mode === 'horizontal'
     ? 'The STL is already oriented for printing: back plate standing up, tray flat on the bed. No supports are needed.'
     : d.mode === 'vertical'
@@ -931,7 +1001,7 @@ $('dlHolder').addEventListener('click', () => {
 $('dlCoupon').addEventListener('click', () => {
   status('dlStatus', 'Building the coupon…');
   const P = currentParams();
-  submit({ kind: 'coupon', P: { mount: P.mount, fit: P.fit, boltHole: P.boltHole }, name: 'coupon' }, msg => {
+  submit({ kind: 'coupon', P: { mount: P.mount, fit: P.fit, boltHole: P.boltHole, magnets: S.d.gfMag }, name: 'coupon' }, msg => {
     if (!msg.ok) { status('dlStatus', 'Could not build the coupon: ' + msg.error, 'err'); return; }
     saveFile(`fit-test-${S.d.mount}-fit${S.d.fit >= 0 ? '+' : ''}${fmt(S.d.fit, 2)}.stl`, msg.stl, 'model/stl', 'dlStatus');
   });
@@ -956,8 +1026,9 @@ function glInit() {
       float oct=max(max(a.x,a.y),(a.x+a.y)*0.70711); vec2 g2=mod(q,25.0)-12.5; float r2=length(g2);
       vec3 c=uCol; float rim=smoothstep(11.7,12.4,oct); if(oct<11.7) c=uHole; else c=mix(uCol*0.86,uCol,rim);
       if(r2<3.75) c=uHole; gl_FragColor=vec4(c,0.9); }`;
-  const FS_BED = `precision ${hp} float; varying vec3 vN; varying vec3 vW; uniform vec3 uCol; uniform vec3 uHole;
-    void main(){ vec2 g=abs(mod(vW.xy+5.0,10.0)-5.0); float line=min(g.x,g.y); vec2 g5=abs(mod(vW.xy+25.0,50.0)-25.0); float l5=min(g5.x,g5.y);
+  const FS_BED = `precision ${hp} float; varying vec3 vN; varying vec3 vW; uniform vec3 uCol; uniform vec3 uHole; uniform vec2 uO;
+    void main(){ float s=uO.x>0.0?uO.x:10.0; float S5=uO.x>0.0?uO.x:50.0; vec2 q=vW.xy-vec2(uO.y);
+      vec2 g=abs(mod(q+s*0.5,s)-s*0.5); float line=min(g.x,g.y); vec2 g5=abs(mod(q+S5*0.5,S5)-S5*0.5); float l5=min(g5.x,g5.y);
       vec3 c=uCol; if(line<0.35) c=mix(uCol,uHole,0.35); if(l5<0.5) c=mix(uCol,uHole,0.6); gl_FragColor=vec4(c,1.0); }`;
   const mk = (fs) => {
     const p = gl.createProgram();
@@ -1004,7 +1075,9 @@ function glSetMesh(msg) {
   if (G.mesh) for (const k of ['world', 'print', 'board', 'bed']) if (G.mesh[k]) { gl.deleteBuffer(G.mesh[k].bp); gl.deleteBuffer(G.mesh[k].bn); }
   const world = buffersFor(msg.wpos), print = buffersFor(msg.pos);
   const bw = world;
-  const board = buffersFor(quad(bw.mn[0] - 37.5, 0.08, bw.mn[2] - 37.5, bw.mx[0] + 37.5, 0, bw.mx[2] + 37.5, 'xz'));
+  const isGF = !!(msg.dims && msg.dims.gridfinity);
+  const board = isGF ? buffersFor(quad(bw.mn[0] - 42.25, bw.mn[1] - 42.25, -0.05, bw.mx[0] + 42.25, bw.mx[1] + 42.25, 0, 'xy'))
+    : buffersFor(quad(bw.mn[0] - 37.5, 0.08, bw.mn[2] - 37.5, bw.mx[0] + 37.5, 0, bw.mx[2] + 37.5, 'xz'));
   const span = Math.max(220, Math.max(print.mx[0] - print.mn[0], print.mx[1] - print.mn[1]) + 60);
   const bed = buffersFor(quad(-span / 2, -span / 2, -0.05, span / 2, span / 2, 0, 'xy'));
   // board hole origin from the mount marks
@@ -1017,7 +1090,7 @@ function glSetMesh(msg) {
     else if (m.type === 'hook' || m.type === 'stub') o = [m.x - 12.5, m.z - 12.5];
   }
   const keepCam = !!G.mesh && G.mesh.mode === S.d.mode;
-  G.mesh = { world, print, board, bed, origin: o, mode: S.d.mode };
+  G.mesh = { world, print, board, bed, origin: o, mode: S.d.mode, gridfinity: isGF };
   if (!keepCam) glFit();
 }
 function glFit() {
@@ -1070,9 +1143,15 @@ function glRender() {
     gl.drawArrays(gl.TRIANGLES, 0, buf.n);
   };
   if (S.view === 'bed') {
-    draw(G.progs.bed, G.mesh.bed, dark ? [0.16, 0.18, 0.2] : [0.78, 0.8, 0.8], p => gl.uniform3fv(p.uHole, dark ? [0.4, 0.44, 0.48] : [0.5, 0.53, 0.55]));
+    draw(G.progs.bed, G.mesh.bed, dark ? [0.16, 0.18, 0.2] : [0.78, 0.8, 0.8], p => { gl.uniform3fv(p.uHole, dark ? [0.4, 0.44, 0.48] : [0.5, 0.53, 0.55]); gl.uniform2fv(p.uO, [0, 0]); });
     draw(G.progs.mesh, G.mesh.print, accent);
   } else {
+    if (G.mesh.gridfinity) {
+      // a Gridfinity baseplate grid under the bin (cell lines on the 42 mm pitch)
+      draw(G.progs.bed, G.mesh.board, dark ? [0.2, 0.22, 0.25] : [0.7, 0.72, 0.74], p => { gl.uniform3fv(p.uHole, dark ? [0.05, 0.06, 0.07] : [0.3, 0.32, 0.34]); gl.uniform2fv(p.uO, [42, -0.25]); });
+      draw(G.progs.mesh, G.mesh.world, accent);
+      return;
+    }
     draw(G.progs.mesh, G.mesh.world, accent);
     gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
     draw(G.progs.board, G.mesh.board, dark ? [0.3, 0.33, 0.36] : [0.66, 0.69, 0.71], p => { gl.uniform3fv(p.uHole, dark ? [0.08, 0.09, 0.1] : [0.22, 0.24, 0.26]); gl.uniform2fv(p.uO, G.mesh.origin); });
@@ -1143,9 +1222,10 @@ function drawLayout() {
   const ink = cssVar('--ink'), muted = cssVar('--muted'), line = cssVar('--line'), accent = cssVar('--accent'), cyan = cssVar('--cyan'), panel = cssVar('--panel');
   // grid
   c.strokeStyle = line; c.lineWidth = 1;
-  const gx0 = Math.floor(x0 / 25) * 25, gy0 = Math.floor(y0 / 25) * 25;
-  for (let x = gx0; x <= x1; x += 25) { const [a] = P(x, 0); c.beginPath(); c.moveTo(a, P(0, y0)[1]); c.lineTo(a, P(0, y1)[1]); c.stroke(); }
-  for (let y = gy0; y <= y1; y += 25) { const b = P(0, y)[1]; c.beginPath(); c.moveTo(P(x0, 0)[0], b); c.lineTo(P(x1, 0)[0], b); c.stroke(); }
+  const gs = L.grid || 25, go = L.grid ? -0.25 : 0;
+  const gx0 = Math.floor(x0 / gs) * gs + go, gy0 = Math.floor(y0 / gs) * gs + go;
+  for (let x = gx0; x <= x1; x += gs) { const [a] = P(x, 0); c.beginPath(); c.moveTo(a, P(0, y0)[1]); c.lineTo(a, P(0, y1)[1]); c.stroke(); }
+  for (let y = gy0; y <= y1; y += gs) { const b = P(0, y)[1]; c.beginPath(); c.moveTo(P(x0, 0)[0], b); c.lineTo(P(x1, 0)[0], b); c.stroke(); }
   const path = (ring) => { c.beginPath(); ring.forEach((p, i) => { const q = P(p[0], p[1]); i ? c.lineTo(q[0], q[1]) : c.moveTo(q[0], q[1]); }); c.closePath(); };
   if (L.view === 'front' && L.back) { path(L.back); c.fillStyle = panel; c.fill(); c.setLineDash([5, 4]); c.strokeStyle = muted; c.stroke(); c.setLineDash([]); }
   path(L.footprint); c.fillStyle = panel; c.fill(); c.strokeStyle = ink; c.lineWidth = 1.5; c.stroke();

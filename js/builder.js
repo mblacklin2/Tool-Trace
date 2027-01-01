@@ -23,6 +23,14 @@ const MOUNTS = {
   rail:         { name: 'Multipoint Rail channel', profile: 'multipoint', kind: 'rail' },
   bolt:         { name: 'Big-thread bolt holes', kind: 'bolt' },
   pegboard:     { name: 'Pegboard hooks', kind: 'peg' },
+  gridfinity:   { name: 'Gridfinity bin', kind: 'gridfinity' },
+};
+// Gridfinity (Zack Freedman's open standard, dimensions per gridfinity-rebuilt-openscad / printables spec)
+const GF = {
+  cell: 42, gap: 0.5, unit: 7, base: 4.75, r: 3.75,
+  foot: [[0, 2.95], [0.8, 2.15], [2.6, 2.15], [4.75, 0]],      // (z, inset from the 41.5 mm square)
+  lip: { inner: 0.7, wall: 1.8, outer: 1.9, depth: 2.6, height: 4.4, top: 0.4 },
+  magnet: { d: 6.5, h: 2.4, off: 13 },
 };
 const TILE_T = 6.4;          // Multiboard tile thickness (mm)
 const PEG_DIAG = 5.2;        // diamond peg diagonal (fits the 6.0 mm small-hole minor diameter)
@@ -68,6 +76,7 @@ function backThickness(mount) {
   const m = MOUNTS[mount];
   if (m.kind === 'slot' || m.kind === 'rail') return PROFILES[m.profile].back;
   if (m.kind === 'bolt') return BOLT_PLATE;
+  if (m.kind === 'gridfinity') return 0;
   return 4.0; // pegboard
 }
 
@@ -162,12 +171,120 @@ function build(P) {
   if (MOUNTS[P.mount].kind === 'peg' && !pegAllowed(P)) throw new Error('Pegboard hooks are not available for this holder style.');
   const label = P.label && P.label.regions && P.label.regions.length ? P.label : null;
 
+  if (MOUNTS[P.mount].kind === 'gridfinity') return buildGridfinity(P, wall, floor, label, warnings);
   if (P.mode === 'horizontal') return buildHorizontal(P, tb, wall, floor, fit, label, warnings);
   if (P.mode === 'flat') return buildFlat(P, tb, wall, floor, fit, label, warnings);
   return buildVertical(P, tb, wall, floor, fit, label, warnings);
 }
 // pegboard hooks need the part printed upright (back plate standing on its bottom edge)
 function pegAllowed(P) { return P.mode === 'horizontal' || (P.mode === 'flat' && (P.flatStyle || 'hooks') !== 'clips'); }
+
+/* ----------------------------- Gridfinity bin ----------------------------- */
+// closed solid through rounded-rectangle rings (same vertex count, convex caps)
+function loftRoundRect(cx, cy, w, h, r0, levels, seg) {
+  seg = seg || 8;
+  const rings = levels.map(([z, inset]) => {
+    const ww = w - 2 * inset, hh = h - 2 * inset, r = Math.max(0.25, Math.min(r0 - inset, ww / 2 - 0.01, hh / 2 - 0.01));
+    return KK.roundRectRing(cx - ww / 2, cy - hh / 2, cx + ww / 2, cy + hh / 2, r, null, seg).map(p => [p[0], p[1], z]);
+  });
+  const out = [];
+  const n = rings[0].length;
+  for (let k = 0; k + 1 < rings.length; k++) {
+    const A = rings[k], Bq = rings[k + 1];
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n;
+      const q = KK.poly([A[i], A[j], Bq[j], Bq[i]]);
+      if (q) out.push(q);
+    }
+  }
+  const bot = KK.poly(rings[0].slice().reverse()), top = KK.poly(rings[rings.length - 1]);
+  if (bot) out.push(bot); if (top) out.push(top);
+  return KK.orientOutward(out);
+}
+function buildGridfinity(P, wall, floor, label, warnings) {
+  const lipOn = P.gfLip !== false;
+  const lipIn = lipOn ? GF.lip.depth : 0;
+  const wallT = Math.max(1.2, wall);
+  const pk = P.pocket || KK.offsetRings([P.outline], P.clearance);
+  const pb0 = regionsBBox(pk.regions);
+  const textH = label ? label.height : 0;
+  const frontMargin = label ? textH + 3 : 0;
+  const needX = (pb0.x1 - pb0.x0) + 2 * (wallT + lipIn), needY = (pb0.y1 - pb0.y0) + 2 * (wallT + lipIn) + frontMargin;
+  const nx = Math.max(1, Math.ceil((needX + GF.gap) / GF.cell - 1e-9)), ny = Math.max(1, Math.ceil((needY + GF.gap) / GF.cell - 1e-9));
+  const W = nx * GF.cell - GF.gap, D = ny * GF.cell - GF.gap;
+  const depth = Math.max(1, P.pocketDepth);
+  const floorT = Math.max(0.8, floor);
+  let u = Math.ceil((GF.base + floorT + depth) / GF.unit - 1e-9);
+  if (P.gfUnits && P.gfUnits !== 'auto') {
+    const want = Math.max(1, Math.round(+P.gfUnits));
+    if (want < u) warnings.push('The pocket needs at least ' + u + ' height units (' + u * GF.unit + ' mm), so the bin was made taller than the ' + want + 'u you chose.');
+    u = Math.max(u, want);
+  }
+  const H = u * GF.unit;
+  const sx = (W - (pb0.x1 - pb0.x0)) / 2 - pb0.x0;
+  const sy = (D - (pb0.y1 - pb0.y0) + frontMargin) / 2 - pb0.y0;
+  let pocket = shiftRegions(pk.regions, sx, sy);
+  // finger notch merged with the pocket
+  let notch = null, cutRegions = pocket;
+  if (P.notch && P.notch.enabled) {
+    const r = P.notch.diameter / 2;
+    let c;
+    if (P.notch.at) c = nearestOnRegions(pocket, [P.notch.at[0] + sx, P.notch.at[1] + sy]);
+    else { let best = null; for (const reg of pocket) for (const p of reg.outer) if (!best || p[1] < best[1]) best = p; c = best; }
+    notch = { x: c[0], y: c[1], r, u: c[0] - sx, v: c[1] - sy };
+    cutRegions = shiftRegions(KK.offsetRings([P.outline], P.clearance, { circles: [{ x: notch.u, y: notch.v, r }] }).regions, sx, sy);
+    const inner = lipIn + wallT;
+    if (notch.x - r < inner || notch.x + r > W - inner || notch.y - r < inner || notch.y + r > D - inner) warnings.push('The finger notch reaches the bin wall' + (lipOn ? ' and stacking lip' : '') + '. Move it or make it smaller to keep the wall closed.');
+  }
+  // top part: body + stacking lip; the pocket and label are cut from this alone
+  let top = KK.prism([{ outer: KK.roundRectRing(0, 0, W, D, GF.r, null, 8), holes: [] }], GF.base, H, KK.AX.z);
+  if (lipOn) {
+    const L = GF.lip;
+    let lip = KK.prism([{ outer: KK.roundRectRing(0, 0, W, D, GF.r, null, 8), holes: [] }], H - 0.5, H + L.height, KK.AX.z);
+    const socket = loftRoundRect(W / 2, D / 2, W, D, GF.r, [
+      [H - 1, L.depth], [H, L.depth], [H + L.inner, L.depth - L.inner], [H + L.inner + L.wall, L.depth - L.inner],
+      [H + L.height - L.top, L.top], [H + L.height + 0.6, L.top],
+    ]);
+    top = KK.union(top, KK.subtract(lip, socket));
+  }
+  const cuts = [KK.prism(cutRegions, H - depth, H + GF.lip.height + 1, KK.AX.z)];
+  // feet: one per cell, magnet holes cut from each foot on its own; feet never touch each other
+  let feet = [];
+  for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) {
+    const cx = GF.cell / 2 - GF.gap / 2 + GF.cell * i, cy = GF.cell / 2 - GF.gap / 2 + GF.cell * j;
+    let foot = loftRoundRect(cx, cy, GF.cell - GF.gap, GF.cell - GF.gap, GF.r, GF.foot.concat([[GF.base + 0.25, 0]]));
+    if (P.gfMagnets) {
+      const M = GF.magnet, holes = [];
+      for (const [dx, dy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]])
+        holes.push(KK.prism([{ outer: KK.circleRing(cx + dx * M.off, cy + dy * M.off, M.d / 2, 40), holes: [] }], -1, M.h, KK.AX.z));
+      foot = KK.subtract(foot, KK.unionAll(holes));
+    }
+    feet = feet.concat(foot);
+  }
+  let labelBox = null;
+  if (label) {
+    const y0 = lipIn + wallT * 0.5 + 0.5, y1 = y0 + label.height, yc = (y0 + y1) / 2;
+    const pocketFront = Math.min(...pocket.map(r => KK.ringBBox(r.outer).y0));
+    if (label.width > W - 2 * (lipIn + 2)) warnings.push('The label is wider than the bin, so it was left off.');
+    else if (y1 > pocketFront - 0.8) warnings.push('There is no room for the label in front of the pocket, so it was left off.');
+    else {
+      labelBox = { x0: W / 2 - label.width / 2, x1: W / 2 + label.width / 2, y0, y1, xc: W / 2, yc };
+      if (notch && circleRectOverlap(notch.x, notch.y, notch.r + 1, labelBox.x0, y0, labelBox.x1, y1)) { labelBox = null; warnings.push('The label would overlap the finger notch, so it was left off. Move the notch.'); }
+      else cuts.push(KK.prism(shiftRegions(label.regions, W / 2, yc), H - (P.labelDepth || 0.6), H + GF.lip.height + 1, KK.AX.z));
+    }
+  }
+  top = KK.subtract(top, KK.unionAll(cuts));
+  const solid = KK.union(top, feet);
+  if (H - depth < GF.base + 0.8 - 1e-6) warnings.push('The pocket floor is very thin.');
+  if (depth < 0.5 * P.thickness) warnings.push('Pocket depth is less than half the tool thickness, so the tool may slide out.');
+  const layout = {
+    view: 'top', W, H: D, x0: 0, y0: 0, x1: W, y1: D, sx, sy, grid: GF.cell,
+    footprint: KK.roundRectRing(0, 0, W, D, GF.r, null, 8), back: null,
+    pocket, notch, labelBox, marks: [], cells: { nx, ny },
+  };
+  const dims = { width: W, height: D, depth: H + (lipOn ? GF.lip.height : 0), units: u, gridW: nx, gridH: ny, gridfinity: true, backThickness: 0 };
+  return { solid, layout, dims, warnings, printRotate: 'none' };
+}
 
 /* --------------------------- flat-hanging holder --------------------------- */
 // vertical-line crossings of the pocket rings at x; lower=true -> lowest y, else highest
@@ -506,8 +623,13 @@ function buildVertical(P, tb, wall, floor, fit, label, warnings) {
 }
 
 // test-fit coupon for the chosen mount
-function buildCoupon(mount, fit, boltHole) {
+function buildCoupon(mount, fit, boltHole, opts) {
   const kind = MOUNTS[mount].kind;
+  if (kind === 'gridfinity') {
+    // a 1x1x2 test block: checks the feet in a baseplate, the magnet holes and the stacking lip
+    const res = buildGridfinity({ outline: KK.rectRing(-8, -8, 8, 8), clearance: 0.5, pocketDepth: 3, thickness: 3, gfLip: true, gfMagnets: !opts || opts.magnets !== false, gfUnits: 2, notch: null }, 1.2, 1.2, null, []);
+    return { solid: res.solid, printRotate: 'none' };
+  }
   const tb = backThickness(mount);
   if (kind === 'peg') {
     const W = 25, Hb = 50;
@@ -548,7 +670,7 @@ function finalize(result) {
 // one geometry job (used by the Web Worker and by the main-thread fallback)
 function runJob(job) {
   try {
-    const res = job.kind === 'coupon' ? buildCoupon(job.P.mount, job.P.fit, job.P.boltHole) : build(job.P);
+    const res = job.kind === 'coupon' ? buildCoupon(job.P.mount, job.P.fit, job.P.boltHole, { magnets: job.P.magnets }) : build(job.P);
     const fin = finalize(res);
     const flat = m => { const a = new Float32Array(m.tris.length * 9); let o = 0; for (const t of m.tris) for (const i of t) { const v = m.verts[i]; a[o++] = v[0]; a[o++] = v[1]; a[o++] = v[2]; } return a; };
     const pos = flat(fin.print), wpos = flat(fin.world);

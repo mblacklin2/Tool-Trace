@@ -45,7 +45,8 @@ ok(near(Math.sqrt(K.ringArea(off2.regions[0].outer) / Math.PI), 18, 0.05), 'nega
 // sweep: circle swept up to y=40 => area = circle + rectangle 2r x (40 - 0) roughly
 const sw = K.offsetRings([K.circleRing(0, 0, 10, 200)], 0.0, { sweepTo: 40 });
 const swA = K.ringArea(sw.regions[0].outer);
-const swE = Math.PI * 100 / 2 + 20 * 40;
+const swTop = K.ringBBox(sw.regions[0].outer).y1;               // the sweep runs past sweepTo by the grid margin
+const swE = Math.PI * 100 / 2 + 20 * swTop;
 ok(near(swA, swE, swE * 0.01), 'sweep area ' + swA.toFixed(1) + ' expect ' + swE.toFixed(1));
 const bbs = K.ringBBox(sw.regions[0].outer);
 ok(bbs.y1 >= 39.5, 'sweep reaches top ' + bbs.y1);

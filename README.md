@@ -6,7 +6,7 @@ Photograph a tool, trace it, and download a 3D-printable holder STL that mounts 
 ## What it does
 
 1. **Photo** – shoot the tool lying flat on the printable calibration mat (`assets/calibration-mat-*.pdf`), or next to a card/ruler.
-2. **Scale** – the four mat markers fix scale *and* camera perspective (or drag a reference line of known length).
+2. **Scale** – the mat's 28–30 ID tags (plus four corner squares) fix scale, camera perspective and radial lens distortion by least squares; covered or damaged tags are skipped and the fit error is reported. Older four-square mats and a reference line of known length also work.
 3. **Outline** – automatic trace (standard colour segmentation or the optional AI trace), then sub-pixel edge snapping and soft-shadow suppression. Points can be edited by hand.
 4. **Holder & STL** – choose a holder type and a mount, preview it in 3D on a Multiboard, and download an STL already oriented for printing (no supports).
 
@@ -19,9 +19,11 @@ Holder types
 | Flat on board – Hooks | 2–3 support hooks with front lips, 45° gussets, optional stand-off | upright |
 | Flat on board – Contour ledge | shelf following the bottom of the tool | upright |
 | Flat on board – Shadow plate | recessed outline with snap clips | on its back |
+| Gridfinity bin | 42 mm grid drawer bin with a tool pocket, optional stacking lip and magnet holes (tray style only) | flat on its feet |
 
 Mounts: Multipoint slot (community beta profile), Multiconnect slot (published profile), Multipoint Rail channel (beta),
-Big Thread bolt holes, pegboard hooks (upright-printed holders only). A fit-test coupon STL is available for each mount.
+Big Thread bolt holes, pegboard hooks (upright-printed holders only), or a Gridfinity bin instead of a board mount.
+A fit-test coupon STL is available for each (for Gridfinity: a 1×1×2 block to check the feet, magnets and lip).
 
 ## Run locally
 
@@ -45,7 +47,8 @@ index.html            page
 css/app.css           styles (light and dark themes)
 js/kernel.js          geometry kernel: earcut, BSP CSG, raster offsets, marching squares, STL
 js/builder.js         holder + mount geometry
-js/vision.js          marker detection, rectification, segmentation, edge refinement, mat PDF
+js/tags.js            calibration tag dictionary, mat layout, tag detector, least-squares homography + lens fit
+js/vision.js          mat detection, rectification, segmentation, edge refinement, mat PDF
 js/app.js             UI, image editor, WebGL preview
 js/geom-worker.js     geometry Web Worker
 js/sam-worker.js      AI segmentation module worker (SlimSAM via Transformers.js)
@@ -61,6 +64,7 @@ node tests/test_kernel.js
 node tests/test_builder.js        # every holder type × mount, checks watertight meshes
 node tests/test_stress.js 7 120   # randomised outlines and parameters
 node tests/test_vision.js         # marker detection + scale on synthetic photos
+node tests/test_tags.js           # tag mat: detection, occlusion, perspective, lens distortion
 node tests/test_trace_accuracy.js # edge accuracy with blur, noise and shadows
 ```
 
@@ -69,5 +73,7 @@ node tests/test_trace_accuracy.js # edge accuracy with blur, noise and shadows
 - Mount geometry comes from published/community dimensions, not official CAD. Print the fit-test coupon first and
   tune **Mount fit** (±0.05 mm steps).
 - On synthetic test photos the traced edge lands within ~0.05 mm (mean) of the true edge at ~5.5 px/mm.
+- With the tag mat, the photo-to-mat mapping is within ~0.03 mm on synthetic photos, including simulated lens
+  distortion that puts a four-corner fit off by up to 1.8 mm.
 
 See [NOTICE.md](NOTICE.md) for credits and third-party licences.

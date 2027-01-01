@@ -961,7 +961,26 @@ function finalizeMesh(polys, opts) {
       for (let k = 0; k < n; k++) { const a = r[k], b = r[(k + 1) % n]; if (area2(c, a, b) > 1e-12) tris.push([c, a, b]); }
     }
   }
-  return { verts, tris };
+  return { verts, tris: cancelOpposites(tris) };
+}
+// remove pairs of triangles that are the same three vertices with opposite winding: zero-thickness
+// double walls left by the booleans. They contribute nothing to the solid, so removing them is exact.
+function cancelOpposites(tris) {
+  const key = t => { const s = t.slice().sort((a, b) => a - b); return s.join(','); };
+  const parity = t => { // +1 / -1 orientation of (a,b,c) relative to its sorted order
+    const [a, b, c] = t; let inv = 0; if (a > b) inv++; if (a > c) inv++; if (b > c) inv++; return inv % 2 ? -1 : 1;
+  };
+  const groups = new Map();
+  tris.forEach((t, i) => { if (t[0] === t[1] || t[1] === t[2] || t[0] === t[2]) return; const k = key(t); let g = groups.get(k); if (!g) groups.set(k, g = []); g.push(i); });
+  const drop = new Uint8Array(tris.length);
+  tris.forEach((t, i) => { if (t[0] === t[1] || t[1] === t[2] || t[0] === t[2]) drop[i] = 1; });
+  for (const g of groups.values()) {
+    if (g.length < 2) continue;
+    const pos = g.filter(i => parity(tris[i]) > 0), neg = g.filter(i => parity(tris[i]) < 0);
+    const n = Math.min(pos.length, neg.length);
+    for (let k = 0; k < n; k++) { drop[pos[k]] = 1; drop[neg[k]] = 1; }
+  }
+  return tris.filter((t, i) => !drop[i]);
 }
 function checkManifold(m) {
   const edges = new Map();

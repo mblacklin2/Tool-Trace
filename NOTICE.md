@@ -7,6 +7,10 @@
 - "Multipoint Beta" dovetail spec from QuackWorks (credited there to SnazzyGreenWarrior). Community beta – verify with the fit-test coupon.
 - Multiboard tile thread and hole dimensions as documented in asciipip/multiboard-parametric-stacked.
 
+**Gridfinity** is an open-source storage system by Zack Freedman (MIT License). Bin dimensions follow the community specification (printables.com/model/417152) and gridfinity-rebuilt-openscad (MIT).
+
+**Calibration tags** are an original ArUco-style 4×4 dictionary generated in `js/tags.js`; they are not AprilTag or ArUco codes.
+
 **Code**
 - Polygon triangulation is a port of the [earcut](https://github.com/mapbox/earcut) algorithm – ISC License, Copyright (c) 2016, Mapbox.
 - Solid booleans follow the BSP approach of [csg.js](https://github.com/evanw/csg.js) – MIT License, Copyright (c) 2011 Evan Wallace.

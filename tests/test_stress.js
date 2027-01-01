@@ -1,6 +1,7 @@
 const K = require('../js/kernel.js');
 const B = require('../js/builder.js');
 let seed = +(process.argv[2] || 1);
+const seed0 = seed;
 const rnd = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
 const N = +(process.argv[3] || 60);
 let fails = 0, warnTotal = 0, tmax = 0;
@@ -16,11 +17,13 @@ function blob() {
   }
   return K.simplifyRing(pts, 0.05);
 }
-const mounts = ['multipoint', 'multiconnect', 'rail', 'bolt', 'pegboard'];
+const mounts = ['multipoint', 'multiconnect', 'rail', 'bolt', 'pegboard', 'gridfinity'];
 for (let c = 0; c < N; c++) {
-  const mode = rnd() < 0.5 ? 'horizontal' : 'vertical';
+  let mode = ['horizontal', 'vertical', 'flat'][Math.floor(rnd() * 3)];
   let mount = mounts[Math.floor(rnd() * mounts.length)];
-  if (mode === 'vertical' && mount === 'pegboard') mount = 'multipoint';
+  const flatStyle = ['hooks', 'ledge', 'clips'][Math.floor(rnd() * 3)];
+  if (mount === 'gridfinity') mode = 'horizontal';
+  if (mount === 'pegboard' && !B.pegAllowed({ mode, flatStyle })) mount = 'multipoint';
   const lab = rnd() < 0.4;
   const label = lab ? { height: 5 + rnd() * 4, width: 20 + rnd() * 30, regions: [
     { outer: K.rectRing(-10, -2.5, -2, 2.5), holes: [K.rectRing(-8, -1, -4, 1).reverse()] }, { outer: K.circleRing(6, 0, 2.5, 30), holes: [] }] } : null;
@@ -29,8 +32,10 @@ for (let c = 0; c < N; c++) {
     pocketDepth: 3 + rnd() * 30, cradlePct: 0.2 + rnd() * 0.8, barPos: rnd(), barH: 6 + rnd() * 10, barT: 2 + rnd() * 3,
     grid: rnd() < 0.7, fit: -0.1 + rnd() * 0.4, boltHole: 22.8 + rnd() * 0.6,
     notch: { enabled: mode === 'horizontal' && rnd() < 0.7, diameter: 15 + rnd() * 15, at: rnd() < 0.5 ? null : [40 + (rnd() - 0.5) * 100, -10 + (rnd() - 0.5) * 60] },
-    label,
+    label, flatStyle, standoff: rnd() < 0.5 ? 0 : rnd() * 15, engrave: rnd() < 0.5, hookCount: 'auto', lipH: 3 + rnd() * 8, seatT: 4 + rnd() * 6, recess: rnd() * 4,
+    gfLip: rnd() < 0.6, gfMagnets: rnd() < 0.5, gfUnits: 'auto',
   };
+  if (process.env.DUMP) { const want = process.env.DUMP.split(',').map(Number); if (want.includes(c)) require('fs').writeFileSync(`case_${seed0}_${c}.json`, JSON.stringify(P)); }
   const t0 = Date.now();
   try {
     const res = B.build(P);

@@ -222,8 +222,18 @@
         </div>
       </div>
       <div class="group">
-        <h3>Mount to the board</h3>
+        <h3>Mount or storage system</h3>
         <div class="mounts" id="mounts"></div>
+      </div>
+      <div class="group" id="gfGroup">
+        <h3>Gridfinity bin</h3>
+        <div class="field">
+          <label for="gfUnits">Bin height</label><span></span>
+          <select id="gfUnits" class="full"><option value="auto">Automatic (fits the pocket)</option><option value="1">1u (7 mm)</option><option value="2">2u (14 mm)</option><option value="3">3u (21 mm)</option><option value="4">4u (28 mm)</option><option value="5">5u (35 mm)</option><option value="6">6u (42 mm)</option><option value="7">7u (49 mm)</option><option value="8">8u (56 mm)</option><option value="9">9u (63 mm)</option><option value="10">10u (70 mm)</option><option value="11">11u (77 mm)</option><option value="12">12u (84 mm)</option></select>
+        </div>
+        <label class="toggle"><span>Stacking lip</span><input type="checkbox" id="gfLip" checked></label>
+        <label class="toggle"><span>Magnet holes for 6 × 2 mm magnets</span><input type="checkbox" id="gfMag"></label>
+        <p class="hint">Bins use the 42 mm Gridfinity grid and 7 mm height units. The stacking lip adds 4.4 mm on top. Gridfinity bins are tray style only.</p>
       </div>
       <div class="group" id="flatGroup">
         <h3>Flat-hanging style</h3>
@@ -280,7 +290,7 @@
           </div>
         </div>
         <p class="hint">Mount fit widens (+) or tightens (−) the mount features. Print the fit-test coupon to tune it.</p>
-        <label class="toggle"><span>Snap size to the 25 mm grid</span><input type="checkbox" id="grid"></label>
+        <label class="toggle" id="gridRow"><span>Snap size to the 25 mm grid</span><input type="checkbox" id="grid"></label>
       </div>
       <div class="group" id="notchGroup">
         <h3>Finger notch</h3>
@@ -337,6 +347,7 @@
 
 <script src="js/kernel.js"></script>
 <script src="js/builder.js"></script>
+<script src="js/tags.js"></script>
 <script src="js/vision.js"></script>
 <script src="js/app.js"></script>
 </body>

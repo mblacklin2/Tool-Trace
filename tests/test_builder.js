@@ -43,12 +43,15 @@ for (const style of ['hooks', 'ledge', 'clips'])
       if (style === 'clips' && mount === 'pegboard') continue;
       configs.push({ mode: 'flat', style, mount, lab, so });
     }
+for (const [lip, mag, lab] of [[true, true, false], [true, false, true], [false, true, true], [false, false, false]])
+  configs.push({ mode: 'horizontal', mount: 'gridfinity', lab, gf: { lip, mag } });
 for (const c of configs) {
   const P = {
     outline, mode: c.mode, mount: c.mount, thickness: 12, clearance: 1.0, wall: 3, floor: 2.4,
     pocketDepth: 10, cradlePct: 0.5, barPos: 0.35, barH: 10, barT: 3, grid: true, fit: 0,
     notch: { enabled: c.mode === 'horizontal', diameter: 22, at: null }, label: c.lab ? label : null,
     flatStyle: c.style, standoff: c.so || 0, engrave: true,
+    gfLip: c.gf ? c.gf.lip : true, gfMagnets: c.gf ? c.gf.mag : false, gfUnits: 'auto',
   };
   const t0 = Date.now();
   let res, fin;
@@ -59,11 +62,11 @@ for (const c of configs) {
   const ms = Date.now() - t0;
   const okk = chk.open === 0 && chk.dup === 0 && vol > 0 && Math.abs(bb.min[2]) < 1e-6;
   if (!okk) fails++;
-  console.log((okk ? 'ok  ' : 'FAIL'), (c.mode + (c.style ? ':' + c.style : '') + (c.so ? '+so' : '')).padEnd(16), c.mount.padEnd(12), c.lab ? 'label' : '     ', 'tris', String(chk.tris).padStart(6), 'open', chk.open, 'dup', chk.dup,
+  console.log((okk ? 'ok  ' : 'FAIL'), (c.mode + (c.style ? ':' + c.style : '') + (c.so ? '+so' : '') + (c.gf ? (c.gf.lip ? '+lip' : '') + (c.gf.mag ? '+mag' : '') : '')).padEnd(18), c.mount.padEnd(12), c.lab ? 'label' : '     ', 'tris', String(chk.tris).padStart(6), 'open', chk.open, 'dup', chk.dup,
     'vol', vol.toFixed(0), 'dims', JSON.stringify(res.dims), ms + 'ms', res.warnings.length ? 'W:' + res.warnings.length : '');
-  if (c.lab && (c.mount === 'multiconnect' || c.mount === 'pegboard')) fs.writeFileSync(`out_${c.mode}${c.style ? '_' + c.style : ''}_${c.mount}.stl`, Buffer.from(K.stlBinary(fin.print, 'test')));
+  if ((c.lab && (c.mount === 'multiconnect' || c.mount === 'pegboard')) || c.gf) fs.writeFileSync(`out_${c.mode}${c.style ? '_' + c.style : ''}_${c.mount}${c.gf ? (c.gf.lip ? '_lip' : '') + (c.gf.mag ? '_mag' : '') : ''}.stl`, Buffer.from(K.stlBinary(fin.print, 'test')));
 }
-for (const mount of ['multipoint', 'multiconnect', 'rail', 'bolt', 'pegboard']) {
+for (const mount of ['multipoint', 'multiconnect', 'rail', 'bolt', 'pegboard', 'gridfinity']) {
   const cp = B.buildCoupon(mount, 0.1, 23);
   const fin = B.finalize(cp);
   const chk = K.checkManifold(fin.print);
